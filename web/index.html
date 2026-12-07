@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>GP 策略台</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="GP 策略台首页">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>GP 策略台</span>
+      </a>
+      <button type="button" class="button primary" id="open-import"><span aria-hidden="true" class="upload-icon">↑</span> 导入 JSON</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="page-heading">
+      <h1>策略记录</h1>
+      <div id="active-period" class="period" aria-live="polite"></div>
+    </div>
+
+    <section class="metrics" aria-label="查询结果统计">
+      <div class="metric"><span class="metric-label"><i class="dot violet"></i>策略总数</span><strong id="metric-total">—</strong></div>
+      <div class="metric"><span class="metric-label"><i class="dot mint"></i>触达止盈</span><strong id="metric-profit">—</strong></div>
+      <div class="metric"><span class="metric-label"><i class="dot coral"></i>触达止损</span><strong id="metric-stop">—</strong></div>
+    </section>
+
+    <section class="records" aria-label="策略列表">
+      <form id="filter" class="filters">
+        <fieldset class="modes" aria-label="日期查询方式">
+          <label><input type="radio" name="mode" value="day" checked><span>单日</span></label>
+          <label><input type="radio" name="mode" value="range"><span>日期范围</span></label>
+        </fieldset>
+        <div id="day-fields" class="dates">
+          <label for="date">查询日期</label>
+          <input id="date" name="date" type="date" required>
+        </div>
+        <div id="range-fields" class="dates" hidden>
+          <label for="start-date">开始</label>
+          <input id="start-date" name="start_date" type="date" required disabled>
+          <label for="end-date">结束</label>
+          <input id="end-date" name="end_date" type="date" required disabled>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="button primary">查询</button>
+          <button type="button" class="button secondary" id="today">今天</button>
+        </div>
+      </form>
+      <div id="table-status" class="table-status" role="status">正在读取策略记录…</div>
+      <div class="table-scroll" id="table-scroll" tabindex="0" aria-label="策略数据表，可横向滚动" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" aria-sort="descending">信号时间 <span class="sort-arrow" aria-hidden="true">↓</span></th>
+              <th scope="col">标的</th>
+              <th scope="col" class="numeric">入场</th>
+              <th scope="col" class="numeric">止损</th>
+              <th scope="col" class="numeric">TP1</th>
+              <th scope="col" class="numeric">TP2</th>
+              <th scope="col" class="numeric">TP3</th>
+              <th scope="col" class="numeric">序列评分</th>
+              <th scope="col" class="numeric">技术评分</th>
+              <th scope="col" class="numeric">AI 评分</th>
+              <th scope="col">结果</th>
+              <th scope="col"><span class="sr-only">操作</span></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <footer class="pagination" id="pagination" hidden>
+        <span id="page-count"></span>
+        <div>
+          <button type="button" class="button secondary" id="previous">上一页</button>
+          <span id="page-number"></span>
+          <button type="button" class="button secondary" id="next">下一页</button>
+        </div>
+      </footer>
+    </section>
+    <p class="timezone">日期及时间均为北京时间（UTC+8）</p>
+  </main>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <div class="dialog-header">
+      <h2 id="import-title">导入 Telegram 导出</h2>
+      <button type="button" class="close" id="close-import" aria-label="关闭">×</button>
+    </div>
+    <form id="import-form">
+      <label class="file-label" for="export-file">选择频道导出的 result.json</label>
+      <input id="export-file" type="file" accept=".json,application/json" required>
+      <p id="import-message" class="notice" role="status" hidden></p>
+      <dl id="import-result" class="import-result" hidden></dl>
+      <div class="dialog-actions">
+        <button type="submit" class="button primary" id="submit-import">开始导入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-name">
+    <div class="dialog-header">
+      <h2 id="detail-name">策略详情</h2>
+      <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+    </div>
+    <div id="detail-meta" class="detail-meta"></div>
+    <h3>Telegram 原文</h3>
+    <pre id="detail-text"></pre>
+  </dialog>
+</body>
+</html>
