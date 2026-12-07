@@ -56,4 +56,8 @@ curl --fail-with-body http://127.0.0.1:8080/api/import \
 
 Go 服务提供 K 线、大户账户数多空比和大户持仓量多空比。启动后可通过同一地址直接调用，参数和示例见 [币安行情接口文档](docs/binance-market-api.md)。AI 可从 `GET /api/market/openapi.json` 读取 [OpenAPI 契约](web/api/market/openapi.json)。若上游要求鉴权，在服务端设置 `BINANCE_API_KEY`。
 
+## 群单训练与回测
+
+Python 工具通过 Go API 读取群单和币安合约行情，按时间训练 Gradient Boosting 并回测。模型、逐单结果、回测报告和行情缓存保存在同一个 MySQL 库。初始化迁移、运行命令和结果口径见 [训练与回测说明](docs/strategy-training.md)。
+
 接口参数、响应字段和维护检查见 [AGENTS.md](AGENTS.md)。

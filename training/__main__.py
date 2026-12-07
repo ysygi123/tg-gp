@@ -1,0 +1,189 @@
+import argparse
+import io
+import json
+import math
+import os
+import sys
+import time
+import uuid
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict
+from datetime import date, datetime
+
+import joblib
+import sklearn
+
+from .market import Client, HOUR, Market
+from .model import predict, train_models
+from .strategy import ReplayRules, SHANGHAI, Signal, features, positioning_features, replay
+
+
+def read_signals(client, start, end):
+    result = client.json("/api/gp-data", {"start_date": start, "end_date": end})
+    if result["total"] != len(result["items"]):
+        raise RuntimeError("群单接口没有返回完整日期范围")
+    return result["items"]
+
+
+def analyze_symbol(client, symbol, signals, as_of_ms, rules, btc, use_positioning):
+    market = Market(client, symbol, as_of_ms)
+    rows = []
+    for signal in signals:
+        vector = features(signal, market, btc)
+        if vector and use_positioning:
+            extra = positioning_features(market, signal.available_ms)
+            if extra:
+                vector.update(extra)
+        status, net, result = replay(signal, market, rules)
+        rows.append({
+            "signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms,
+            "status": status, "net_return": net, "detail": {
+                "original_signal_ms": signal.original_ms, "side": signal.side, "limit": signal.entry,
+                "stop": signal.stop, "targets": signal.targets, "reported": signal.reported,
+                "features": vector, **result,
+            },
+        })
+    return rows
+
+
+def train(client, args):
+    if args.start > args.end:
+        raise ValueError("结束日期必须等于或晚于开始日期")
+    rows = []
+    grouped = defaultdict(list)
+    source = read_signals(client, args.start, args.end)
+    for row in source:
+        try:
+            signal = Signal.from_api(row)
+        except (TypeError, ValueError, KeyError) as error:
+            rows.append({"signal_id": row["id"], "symbol": row["gp_name"], "signal_ms": 0,
+                         "status": "invalid_signal", "net_return": None, "detail": {"reason": str(error)}})
+        else:
+            grouped[signal.symbol].append(signal)
+    if not grouped:
+        raise RuntimeError("日期范围内没有有效群单")
+    print(f"开始回放 {len(source)} 笔、{len(grouped)} 个标的", file=sys.stderr, flush=True)
+    as_of_ms = time.time_ns() // 1_000_000
+    signal_times = [signal.available_ms for group in grouped.values() for signal in group]
+    btc = Market(client, "BTCUSDT", as_of_ms).candles("1h", min(signal_times) - 25 * HOUR, max(signal_times))
+    if not btc:
+        raise RuntimeError("币安未返回该区间的 BTC 小时行情")
+
+    rules = ReplayRules(args.entry_minutes, args.hold_minutes, args.fee_bps, args.slippage_bps)
+    with ThreadPoolExecutor(max_workers=args.workers) as executor:
+        work = {executor.submit(analyze_symbol, client, symbol, group, as_of_ms, rules, btc, args.positioning): symbol
+                for symbol, group in grouped.items()}
+        for count, task in enumerate(as_completed(work), 1):
+            try:
+                rows.extend(task.result())
+            except Exception as error:
+                for pending in work:
+                    pending.cancel()
+                raise RuntimeError(f"处理 {work[task]} 失败：{error}") from error
+            if count % 20 == 0 or count == len(work):
+                print(f"行情回放 {count}/{len(work)} 个标的，{len(rows)} 笔", file=sys.stderr, flush=True)
+    rows.sort(key=lambda row: (row["signal_ms"], row["signal_id"]))
+    settings = {
+        **asdict(rules), "market": "binance_usdm_contract_price", "start_date": args.start.isoformat(),
+        "end_date": args.end.isoformat(), "as_of_ms": as_of_ms, "positioning": args.positioning,
+        "target_coverage": args.target_coverage, "size_threshold": args.size_threshold,
+        "high_notional_u": args.high_notional, "low_notional_u": args.low_notional,
+        "sklearn_version": sklearn.__version__, "implementation_version": 1,
+    }
+    models, report = train_models(rows, settings)
+    report.update({
+        "signal_count": len(rows), "market_count": len(grouped),
+        "replay_status_counts": dict(Counter(row["status"] for row in rows)),
+        "settled_without_features": sum(row["status"] == "settled" and not row["detail"]["features"] for row in rows),
+        "reported_cancellations": sum(signal.reported["is_cancle"] == 1
+                                      for group in grouped.values() for signal in group),
+        "edited_signals": sum(signal.available_ms > signal.original_ms for group in grouped.values() for signal in group),
+    })
+    run_id = str(uuid.uuid4())
+    body = json.dumps({"settings": settings, "report": report, "models": models, "signals": rows},
+                      separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    client.put(f"/api/ml/runs/{run_id}", body, "application/json")
+    return {"run_id": run_id, "report": report}
+
+
+def score(client, args):
+    rows = read_signals(client, args.date, args.date)
+    row = next((row for row in rows if row["id"] == args.signal_id), None)
+    if row is None:
+        raise RuntimeError("指定日期未找到该群单")
+    signal = Signal.from_api(row)
+    now = time.time_ns() // 1_000_000
+    if signal.available_ms > now:
+        raise RuntimeError("群单的可用时间晚于当前时间")
+    artifact = client.get_blob(f"/api/ml/runs/{args.run_id}/models/{args.variant}")
+    bundle = joblib.load(io.BytesIO(artifact))
+    btc = Market(client, "BTCUSDT", now).candles("1h", signal.available_ms - 26 * HOUR, signal.available_ms)
+    market = Market(client, signal.symbol, now)
+    vector = features(signal, market, btc)
+    if not vector:
+        raise RuntimeError("缺少信号发出前的完整 K 线")
+    if args.variant == "positioning":
+        extra = positioning_features(market, signal.available_ms)
+        if extra is None:
+            raise RuntimeError("缺少信号发出前的大户指标，可指定 --variant klines")
+        vector.update(extra)
+    probability = float(predict(bundle, [[vector[name] for name in bundle["features"]]])[0])
+    return {"run_id": args.run_id, "signal_id": signal.id, "symbol": signal.symbol, "variant": args.variant,
+            "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": bundle["high_only_cutoff"]}
+
+
+def parser():
+    commands = argparse.ArgumentParser(description="GP 群单 Gradient Boosting 训练及打分")
+    commands.add_argument("--api-url", default=os.environ.get("GP_API_URL", "http://127.0.0.1:8080"))
+    commands.add_argument("--kline-weight-per-second", type=float, default=24)
+    modes = commands.add_subparsers(dest="mode", required=True)
+    run = modes.add_parser("train", help="按时间训练、回测并写入 MySQL")
+    run.add_argument("--start", type=date.fromisoformat, required=True)
+    run.add_argument("--end", type=date.fromisoformat, required=True)
+    run.add_argument("--workers", type=int, default=16)
+    run.add_argument("--entry-minutes", type=int, default=60)
+    run.add_argument("--hold-minutes", type=int, default=360)
+    run.add_argument("--fee-bps", type=float, default=5)
+    run.add_argument("--slippage-bps", type=float, default=2)
+    run.add_argument("--target-coverage", type=float, default=0.5)
+    run.add_argument("--size-threshold", type=float, default=0.5)
+    run.add_argument("--high-notional", type=float, default=25)
+    run.add_argument("--low-notional", type=float, default=12)
+    run.add_argument("--no-positioning", dest="positioning", action="store_false")
+    single = modes.add_parser("score", help="从 MySQL 加载模型并为一笔群单打分")
+    single.add_argument("--date", type=date.fromisoformat, default=datetime.now(SHANGHAI).date())
+    single.add_argument("--signal-id", type=int, required=True)
+    single.add_argument("--run-id", type=uuid.UUID, required=True)
+    single.add_argument("--variant", choices=("klines", "positioning"), default="klines")
+    return commands
+
+
+def main():
+    input_parser = parser()
+    args = input_parser.parse_args()
+    token = os.environ.get("TRAINING_API_TOKEN")
+    if not token:
+        input_parser.error("需要设置与 Go 服务端相同的 TRAINING_API_TOKEN")
+    if not math.isfinite(args.kline_weight_per_second) or args.kline_weight_per_second <= 0:
+        input_parser.error("K 线每秒权重需要是正数")
+    if args.mode == "train":
+        amounts = (args.fee_bps, args.slippage_bps, args.high_notional, args.low_notional)
+        if not all(map(math.isfinite, amounts)) or min(amounts) < 0 or not 0 <= args.low_notional <= args.high_notional or args.high_notional <= 0:
+            input_parser.error("交易成本和名义仓位必须是有限的有效数值")
+        if not 0 < args.target_coverage < 1 or not 0 < args.size_threshold < 1:
+            input_parser.error("覆盖率和仓位阈值必须介于 0 和 1 之间")
+        if min(args.workers, args.entry_minutes, args.hold_minutes) < 1:
+            input_parser.error("并发、入场及持仓时限必须为正整数")
+    client = Client(args.api_url, token, args.kline_weight_per_second)
+    try:
+        output = train(client, args) if args.mode == "train" else score(client, args)
+    except (RuntimeError, ValueError, OSError) as error:
+        print(f"训练工具：{error}", file=sys.stderr)
+        return 1
+    print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

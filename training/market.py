@@ -1,0 +1,237 @@
+import csv
+import gzip
+import io
+import json
+import math
+import threading
+import time
+import zipfile
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode, urlsplit
+from urllib.request import ProxyHandler, Request, build_opener, getproxies_environment
+
+
+MINUTE = 60_000
+HOUR = 60 * MINUTE
+DAY = 24 * HOUR
+BAR_MS = {"1m": MINUTE, "5m": 5 * MINUTE, "1h": HOUR}
+KLINE_CHUNK_MS = {"1m": 8 * HOUR, "5m": DAY, "1h": DAY}
+ARCHIVE = "https://data.binance.vision/data/futures/um/daily/metrics"
+DIRECT_HTTP = build_opener(ProxyHandler({}))
+ENVIRONMENT_HTTP = build_opener(ProxyHandler(getproxies_environment()))
+
+
+class ApiError(RuntimeError):
+    def __init__(self, status, message, upstream_code=None):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+        self.upstream_code = upstream_code
+
+
+def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
+    # Match Go's HTTP transport: keep loopback direct and use explicit proxy
+    # environment settings for other hosts.
+    local = urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+    opener = DIRECT_HTTP if local else ENVIRONMENT_HTTP
+    for attempt in range(4):
+        try:
+            req = Request(url, data=data, method=method, headers=headers or {})
+            with opener.open(req, timeout=30) as response:
+                body = response.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    raise RuntimeError("接口响应超过大小限制")
+                return body
+        except HTTPError as error:
+            with error:
+                raw = error.read(4096)
+                try:
+                    detail = json.loads(raw)
+                except (UnicodeError, ValueError):
+                    detail = {}
+                if not isinstance(detail, dict):
+                    detail = {}
+                if error.code not in (429, 502, 503, 504) or attempt == 3:
+                    raise ApiError(error.code, detail.get("error", error.reason), detail.get("upstream_code")) from error
+                retry = error.headers.get("Retry-After", "")
+                if retry.isdigit() and int(retry) > 60:
+                    raise ApiError(error.code, f"请在 {retry} 秒后重试") from error
+                delay = int(retry) if retry.isdigit() else 2 ** attempt
+        except (URLError, TimeoutError) as error:
+            if attempt == 3:
+                raise RuntimeError(f"无法连接 {url.split('?')[0]}: {error}") from error
+            delay = 2 ** attempt
+        time.sleep(delay)
+
+
+class Client:
+    def __init__(self, base_url, token, kline_weight_per_second):
+        self.base_url = base_url.rstrip("/")
+        self.headers = {"Authorization": f"Bearer {token}"}
+        self.weight_per_second = kline_weight_per_second
+        self.slot_lock = threading.Lock()
+        self.next_slot = 0.0
+
+    def json(self, path, query=None):
+        suffix = "?" + urlencode(query) if query else ""
+        return json.loads(request(self.base_url + path + suffix, headers=self.headers))
+
+    def put(self, path, payload, content_type):
+        return request(self.base_url + path, data=payload, method="PUT",
+                       headers={**self.headers, "Content-Type": content_type})
+
+    def get_blob(self, path):
+        return request(self.base_url + path, headers=self.headers)
+
+    def limit_klines(self, count):
+        weight = 1 if count < 100 else 2
+        with self.slot_lock:
+            now = time.monotonic()
+            wait = max(0, self.next_slot - now)
+            self.next_slot = now + wait + weight / self.weight_per_second
+        if wait:
+            time.sleep(wait)
+
+
+def floor(timestamp, interval):
+    return timestamp // interval * interval
+
+
+class Market:
+    def __init__(self, client, symbol, as_of_ms):
+        self.client = client
+        self.symbol = symbol
+        self.as_of_ms = as_of_ms
+        self.chunks = {}
+        self.invalid_symbol = False
+
+    def cache_chunk(self, series, start, span, fetch):
+        key = (series, start)
+        if key in self.chunks:
+            return self.chunks[key]
+        path = f"/api/ml/cache/{series}/{quote(self.symbol, safe='')}/{start}"
+        finished = start + span <= self.as_of_ms
+        if finished:
+            try:
+                body = self.client.get_blob(path)
+            except ApiError as error:
+                if error.status != 404:
+                    raise
+            else:
+                rows = {row[0]: row[1:] for row in json.loads(gzip.decompress(body))}
+                self.chunks[key] = rows
+                return rows
+        rows, cacheable = fetch(start, min(start + span, self.as_of_ms))
+        if rows and finished and cacheable:
+            payload = gzip.compress(json.dumps([[key, *value] for key, value in rows.items()],
+                                               separators=(",", ":"), allow_nan=False).encode())
+            self.client.put(path, payload, "application/octet-stream")
+        self.chunks[key] = rows
+        return rows
+
+    def candles(self, interval, start, end):
+        span = KLINE_CHUNK_MS[interval]
+        step = BAR_MS[interval]
+
+        def fetch(begin, finish):
+            count = (finish - begin) // step
+            if self.invalid_symbol or not count:
+                return {}, False
+            last_close = begin + count * step - 1
+            self.client.limit_klines(count)
+            try:
+                data = self.client.json("/api/market/klines", {
+                    "symbol": self.symbol, "interval": interval, "limit": count,
+                    "start_time": begin, "end_time": last_close,
+                })
+            except ApiError as error:
+                if error.status == 400 and error.upstream_code == -1121:
+                    self.invalid_symbol = True
+                    return {}, False
+                raise
+            rows = {}
+            for item in data["items"]:
+                open_ms = item["open_time"]
+                if not (begin <= open_ms <= last_close and open_ms % step == 0 and
+                        item["close_time"] == open_ms + step - 1 and item["close_time"] <= last_close):
+                    continue
+                o, h, l, c, v = (float(item[field]) for field in ("open", "high", "low", "close", "quote_volume"))
+                if all(math.isfinite(value) for value in (o, h, l, c, v)) and 0 < l <= min(o, c) <= max(o, c) <= h and v >= 0:
+                    rows[open_ms] = (o, h, l, c, v)
+            return rows, True
+
+        result = {}
+        end = min(end, floor(self.as_of_ms, step))
+        for chunk in range(floor(start, span), end, span):
+            rows = self.cache_chunk(f"kline-{interval}", chunk, span, fetch)
+            result.update((timestamp, bar) for timestamp, bar in rows.items() if start <= timestamp < end)
+        return result
+
+    def ratios(self, start, end):
+        result = {}
+        for chunk in range(floor(start, DAY), end, DAY):
+            rows = self.cache_chunk("ratios-5m", chunk, DAY, self.fetch_ratios)
+            result.update((timestamp, ratio) for timestamp, ratio in rows.items() if start <= timestamp < end)
+        return result
+
+    def fetch_ratios(self, start, end):
+        if end <= start:
+            return {}, False
+        if start + DAY <= self.as_of_ms:
+            archived = self.archived_ratios(start)
+            if archived is not None and (archived or start + 29 * DAY <= self.as_of_ms):
+                return archived, True
+        # The REST endpoints document a rolling 30-day window.
+        start = max(start, self.as_of_ms - 29 * DAY)
+        if end <= start:
+            return {}, False
+        request_params = {"symbol": self.symbol, "period": "5m", "limit": 300,
+                          "start_time": start, "end_time": end - 1}
+        streams = []
+        for kind in ("account", "position"):
+            try:
+                data = self.client.json(f"/api/market/top-long-short-{kind}-ratio", request_params)
+            except ApiError as error:
+                if error.status == 400 or error.upstream_code in (-1002, -2014, -2015):
+                    return {}, False
+                raise
+            streams.append({row["timestamp"]: float(row["long_short_ratio"]) for row in data["items"]
+                            if start <= row["timestamp"] < end})
+        accounts, positions = streams
+        return {stamp: (value, positions[stamp]) for stamp, value in accounts.items()
+                if stamp in positions and valid_ratio(value, positions[stamp])}, False
+
+    def archived_ratios(self, start):
+        day = datetime.fromtimestamp(start / 1000, timezone.utc).date().isoformat()
+        symbol = quote(self.symbol, safe="")
+        url = f"{ARCHIVE}/{symbol}/{symbol}-metrics-{day}.zip"
+        try:
+            blob = request(url, max_bytes=2 << 20)
+        except ApiError as error:
+            if error.status == 404:
+                return None
+            raise
+        rows = {}
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            member = archive.infolist()[0]
+            if len(archive.infolist()) != 1 or member.file_size > 4 << 20:
+                raise RuntimeError(f"无效的币安指标归档 {self.symbol} {day}")
+            with archive.open(member) as binary:
+                for row in csv.DictReader(io.TextIOWrapper(binary, encoding="utf-8-sig")):
+                    if row["symbol"] != self.symbol:
+                        raise RuntimeError(f"币安指标归档中的币对不匹配 {self.symbol} {day}")
+                    timestamp = int(datetime.fromisoformat(row["create_time"]).replace(tzinfo=timezone.utc).timestamp() * 1000)
+                    if not start <= timestamp < start + DAY:
+                        continue
+                    try:
+                        accounts = float(row["count_toptrader_long_short_ratio"])
+                        positions = float(row["sum_toptrader_long_short_ratio"])
+                    except ValueError:
+                        continue
+                    if valid_ratio(accounts, positions):
+                        rows[timestamp] = (accounts, positions)
+        return rows
+
+
+def valid_ratio(accounts, positions):
+    return accounts > 0 and positions > 0 and math.isfinite(accounts) and math.isfinite(positions)

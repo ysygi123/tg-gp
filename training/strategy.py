@@ -1,0 +1,209 @@
+import math
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from statistics import fmean, pstdev
+from zoneinfo import ZoneInfo
+
+from .market import HOUR, MINUTE, floor
+
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+FEATURES = (
+    "long", "stop_distance", "tp1_distance", "target_count", "sequence_score", "technical_score",
+    "return_15m", "return_30m", "return_60m", "volatility_60m", "relative_quote_volume",
+    "return_4h", "return_24h", "btc_return_4h", "btc_return_24h", "entry_vs_last_close",
+)
+RATIO_FEATURES = (
+    "account_ratio", "position_ratio", "account_change_15m", "position_change_15m",
+    "account_change_1h", "position_change_1h",
+)
+SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9_]{0,63}\Z")
+
+
+@dataclass(frozen=True)
+class Signal:
+    id: int
+    symbol: str
+    original_ms: int
+    available_ms: int
+    side: int
+    entry: float
+    stop: float
+    targets: tuple
+    sequence: float
+    technical: float
+    reported: dict
+
+    @classmethod
+    def from_api(cls, row):
+        message = row["messages"] or {}
+        if not isinstance(message, dict):
+            message = {}
+        original = message.get("date_unixtime")
+        if original:
+            original_ms = int(original) * 1000
+        else:
+            original_ms = int(datetime.fromisoformat(row["datetime"]).replace(tzinfo=SHANGHAI).timestamp() * 1000)
+        available_ms = max(original_ms, int(message.get("edited_unixtime") or 0) * 1000)
+        entry, stop = float(row["rc"]), float(row["zs"])
+        targets = tuple(float(row[key]) for key in ("tp1", "tp2", "tp3"))
+        if targets[0] <= 0 or (targets[1] <= 0 < targets[2]):
+            raise ValueError("缺少止盈点")
+        targets = tuple(target for target in targets if target > 0)
+        side = 1 if targets[0] > entry else -1
+        sequence, technical = float(row["xuliezhuangtai_score"]), float(row["jishupingji_score"])
+        if not all(map(math.isfinite, (entry, stop, sequence, technical, *targets))):
+            raise ValueError("无效数字")
+        if min(entry, stop) <= 0 or side * (entry - stop) <= 0:
+            raise ValueError("入场和止损方向冲突")
+        if any(side * (target - previous) <= 0 for previous, target in zip((entry, *targets), targets)):
+            raise ValueError("止盈点方向或顺序错误")
+        symbol = row["gp_name"].strip().upper()
+        if symbol.endswith(".P"):
+            symbol = symbol[:-2]
+        if not SYMBOL.fullmatch(symbol):
+            raise ValueError("无效的币安合约标的")
+        reported = {key: row[key] for key in ("is_tp1", "is_tp2", "is_tp3", "is_fail", "is_cancle")}
+        return cls(row["id"], symbol, original_ms, available_ms, side, entry, stop,
+                   targets, sequence, technical, reported)
+
+
+def closed_candles(market, interval, step, count, as_of):
+    end = floor(as_of, step)
+    expected = range(end - step * count, end, step)
+    candles = market.candles(interval, expected.start, end)
+    if not all(timestamp in candles for timestamp in expected):
+        return None
+    return [candles[timestamp] for timestamp in expected]
+
+
+def features(signal, market, btc_hourly):
+    time_ms = signal.available_ms
+    fast = closed_candles(market, "5m", 5 * MINUTE, 13, time_ms)
+    slow = closed_candles(market, "1h", HOUR, 25, time_ms)
+    btc_end = floor(time_ms, HOUR)
+    hours = range(btc_end - 25 * HOUR, btc_end, HOUR)
+    if fast is None or slow is None or not all(timestamp in btc_hourly for timestamp in hours):
+        return None
+    btc = [btc_hourly[timestamp][3] for timestamp in hours]
+    fast_close = [bar[3] for bar in fast]
+    slow_close = [bar[3] for bar in slow]
+    ratios = [math.log(b / a) for a, b in zip(fast_close, fast_close[1:])]
+    average_volume = fmean(bar[4] for bar in fast[:-3])
+    return dict(zip(FEATURES, (
+        int(signal.side == 1), abs(signal.entry - signal.stop) / signal.entry,
+        abs(signal.targets[0] - signal.entry) / signal.entry, len(signal.targets),
+        signal.sequence, signal.technical,
+        fast_close[-1] / fast_close[-4] - 1, fast_close[-1] / fast_close[-7] - 1,
+        fast_close[-1] / fast_close[0] - 1, pstdev(ratios),
+        fmean(bar[4] for bar in fast[-3:]) / average_volume if average_volume else 0.0,
+        slow_close[-1] / slow_close[-5] - 1, slow_close[-1] / slow_close[0] - 1,
+        btc[-1] / btc[-5] - 1, btc[-1] / btc[0] - 1, signal.entry / fast_close[-1] - 1,
+    )))
+
+
+def positioning_features(market, time_ms):
+    step = 5 * MINUTE
+    cutoff = time_ms - step
+    data = market.ratios(cutoff - HOUR - step, cutoff + 1)
+    pairs = []
+    for offset in (0, 15 * MINUTE, HOUR):
+        target = cutoff - offset
+        latest = max((stamp for stamp in data if target - step < stamp <= target), default=None)
+        if latest is None:
+            return None
+        pairs.append(tuple(math.log(ratio) for ratio in data[latest]))
+    current, earlier, hourly = pairs
+    return dict(zip(RATIO_FEATURES, (*current, current[0] - earlier[0], current[1] - earlier[1],
+                                    current[0] - hourly[0], current[1] - hourly[1])))
+
+
+@dataclass(frozen=True)
+class ReplayRules:
+    entry_minutes: int = 60
+    hold_minutes: int = 360
+    fee_bps: float = 5.0
+    slippage_bps: float = 2.0
+
+
+def write_exit(events, name, stamp, price, fraction):
+    events.append({"event": name, "known_ms": stamp, "price": price, "fraction": fraction})
+
+
+def replay(signal, market, rules):
+    first_bar = floor(signal.available_ms + MINUTE - 1, MINUTE)
+    pending_end = first_bar + rules.entry_minutes * MINUTE
+    bars = market.candles("1m", first_bar, pending_end + rules.hold_minutes * MINUTE)
+    events = []
+    filled = None
+    filled_ms = None
+    deadline = None
+    hit_count = 0
+    remaining = len(signal.targets)
+    direction = signal.side
+    status = "no_fill"
+    known_ms = None
+    for stamp in range(first_bar, pending_end + rules.hold_minutes * MINUTE, MINUTE):
+        if (filled is None and stamp >= pending_end) or (deadline is not None and stamp >= deadline):
+            break
+        when_closed = stamp + MINUTE - 1
+        if when_closed >= market.as_of_ms:
+            status = "pending"
+            break
+        if stamp not in bars:
+            status = "invalid_market" if market.invalid_symbol else "market_gap"
+            break
+        o, h, l, c, _ = bars[stamp]
+        best, worst = (h, l) if direction == 1 else (l, h)
+        intrabar_entry = False
+        if filled is None:
+            if direction * (worst - signal.entry) > 0:
+                known_ms = when_closed
+                continue
+            intrabar_entry = direction * (o - signal.entry) > 0
+            filled = signal.entry if intrabar_entry else o
+            filled_ms = when_closed if intrabar_entry else stamp
+            deadline = stamp + rules.hold_minutes * MINUTE
+
+        if not intrabar_entry:
+            if direction * (o - signal.stop) <= 0:
+                write_exit(events, "stop", stamp, o, remaining / len(signal.targets))
+                status, known_ms = "settled", stamp
+                break
+            while hit_count < len(signal.targets) and direction * (o - signal.targets[hit_count]) >= 0:
+                write_exit(events, f"tp{hit_count + 1}", stamp, o, 1 / len(signal.targets))
+                hit_count += 1
+                remaining -= 1
+            if not remaining:
+                status, known_ms = "settled", stamp
+                break
+
+        hit_stop = direction * (worst - signal.stop) <= 0
+        hit_target = direction * (best - signal.targets[hit_count]) >= 0
+        if hit_target and (hit_stop or intrabar_entry):
+            status, known_ms = "ambiguous_bar", when_closed
+            break
+        if hit_stop:
+            write_exit(events, "stop", when_closed, signal.stop, remaining / len(signal.targets))
+            status, known_ms = "settled", when_closed
+            break
+        while hit_count < len(signal.targets) and direction * (best - signal.targets[hit_count]) >= 0:
+            write_exit(events, f"tp{hit_count + 1}", when_closed, signal.targets[hit_count], 1 / len(signal.targets))
+            hit_count += 1
+            remaining -= 1
+        if not remaining:
+            status, known_ms = "settled", when_closed
+            break
+        if stamp + MINUTE == deadline:
+            write_exit(events, "expiry", when_closed, c, remaining / len(signal.targets))
+            status, known_ms = "settled", when_closed
+            break
+
+    net = None
+    if status == "settled":
+        # Costs are a conservative per-side rate applied to entry and actual simulated exit notionals.
+        cost_rate = (rules.fee_bps + rules.slippage_bps) / 10_000
+        net = sum(event["fraction"] * (direction * (event["price"] / filled - 1)
+                  - cost_rate * (1 + event["price"] / filled)) for event in events)
+    return status, net, {"entry_ms": filled_ms, "entry_price": filled, "outcome_known_ms": known_ms, "exits": events}
