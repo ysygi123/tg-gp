@@ -1,10 +1,16 @@
 const byId = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat("zh-CN");
+const score = new Intl.NumberFormat("zh-CN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: false,
+});
 const filter = byId("filter");
 const singleDay = byId("date");
 const startDate = byId("start-date");
 const endDate = byId("end-date");
-const table = byId("table-scroll");
+const pageSize = byId("page-size");
+const table = byId("signals-table");
 const pagination = byId("pagination");
 const tableStatus = byId("table-status");
 const importDialog = byId("import-dialog");
@@ -15,7 +21,7 @@ const closeImport = byId("close-import");
 const importMessage = byId("import-message");
 const importResult = byId("import-result");
 
-let activeQuery = {};
+let activeQuery = { page_size: pageSize.valueAsNumber };
 let activePage = 1;
 let controller;
 
@@ -86,9 +92,10 @@ function renderPage(data) {
     ? data.start_date
     : data.start_date + " 至 " + data.end_date;
 
-  byId("rows").replaceChildren(...data.items.map(renderRow));
+  const rows = document.createDocumentFragment();
+  for (const item of data.items) rows.append(renderRow(item));
+  byId("rows").replaceChildren(rows);
   table.hidden = data.total === 0;
-  table.scrollTo(0, 0);
   setTableStatus(data.total ? "" : "此日期内暂无策略记录。");
   pagination.hidden = data.total === 0;
   if (!data.total) return;
@@ -115,8 +122,17 @@ function price(value) {
   return String(value).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 }
 
+function labeledCell(label, value, className = "numeric") {
+  const cell = node("td", "", className);
+  const caption = node("span", label, "cell-label");
+  caption.setAttribute("aria-hidden", "true");
+  cell.append(caption, document.createTextNode(value));
+  return cell;
+}
+
 function renderRow(item) {
   const row = node("tr");
+  row.setAttribute("role", "row");
   const time = (item.datetime || "").split(/[T ]/)[1];
   const timestamp = node("td", item.date, "timestamp");
   if (time) timestamp.append(node("span", time, "clock"));
@@ -124,12 +140,12 @@ function renderRow(item) {
   const [firstLine] = messageText(item.messages).split("\n", 1);
   if (firstLine.includes("做多")) symbol.append(node("div", "做多", "direction long"));
   if (firstLine.includes("做空")) symbol.append(node("div", "做空", "direction short"));
-  row.append(timestamp, symbol, node("td", price(item.rc), "numeric"), node("td", price(item.zs), "numeric"));
+  row.append(timestamp, symbol, labeledCell("入场", price(item.rc)), labeledCell("止损", price(item.zs)));
 
   for (let index = 1; index <= 3; index++) {
     const value = price(item["tp" + index]);
     const hit = item["is_tp" + index] === 1;
-    const cell = node("td", value === "0" && !hit ? "—" : value, "numeric");
+    const cell = labeledCell("TP" + index, value === "0" && !hit ? "—" : value);
     if (hit) {
       cell.classList.add("hit");
       const icon = node("span", "✓", "hit-icon");
@@ -140,12 +156,12 @@ function renderRow(item) {
   }
 
   row.append(
-    node("td", item.xuliezhuangtai_score, "numeric"),
-    node("td", item.jishupingji_score, "numeric"),
-    node("td", item.ai_score, "numeric"),
+    labeledCell("序列评分", score.format(item.xuliezhuangtai_score)),
+    labeledCell("技术评分", score.format(item.jishupingji_score)),
+    labeledCell("AI 评分", item.ai_score),
   );
 
-  const result = node("td");
+  const result = labeledCell("结果", "", "result-cell");
   const chips = node("div", "", "chips");
   if (item.is_tp1 || item.is_tp2 || item.is_tp3) chips.append(node("span", "止盈", "chip profit"));
   if (item.is_fail === 1) chips.append(node("span", "止损", "chip loss"));
@@ -153,13 +169,14 @@ function renderRow(item) {
   if (!chips.hasChildNodes()) chips.append(node("span", "—", "chip"));
   result.append(chips);
 
-  const detail = node("td");
+  const detail = node("td", "", "detail-cell");
   const button = node("button", "详情", "detail-link");
   button.type = "button";
   button.setAttribute("aria-label", "查看 " + item.gp_name + " 策略详情");
   button.addEventListener("click", () => showDetails(item));
   detail.append(button);
   row.append(result, detail);
+  for (const cell of row.cells) cell.setAttribute("role", "cell");
   return row;
 }
 
@@ -179,23 +196,26 @@ filter.addEventListener("change", (event) => {
 });
 filter.addEventListener("submit", (event) => {
   event.preventDefault();
-  activeQuery = filter.elements.mode.value === "range"
+  const dates = filter.elements.mode.value === "range"
     ? { start_date: startDate.value, end_date: endDate.value }
     : { date: singleDay.value };
+  activeQuery = { ...dates, page_size: pageSize.valueAsNumber };
   load();
 });
 byId("today").addEventListener("click", () => {
+  if (!pageSize.reportValidity()) return;
   filter.elements.mode.value = "day";
   syncDateMode();
   singleDay.value = "";
-  activeQuery = {};
+  activeQuery = { page_size: pageSize.valueAsNumber };
   load();
 });
-byId("previous").addEventListener("click", () => load(activePage - 1));
-byId("next").addEventListener("click", () => {
-  load(activePage + 1);
+function changePage(step) {
+  load(activePage + step);
   if (table.getBoundingClientRect().top < 0) filter.scrollIntoView({ block: "start" });
-});
+}
+byId("previous").addEventListener("click", () => changePage(-1));
+byId("next").addEventListener("click", () => changePage(1));
 
 byId("open-import").addEventListener("click", () => {
   importForm.reset();

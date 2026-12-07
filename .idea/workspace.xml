@@ -4,9 +4,15 @@
     <option name="autoReloadType" value="ALL" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="">
-      <change afterPath="$PROJECT_DIR$/docker-mysql/docker-compose.yaml" afterDir="false" />
+    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/main.go" beforeDir="false" afterPath="$PROJECT_DIR$/main.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -17,25 +23,37 @@
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
+  <component name="GitHubPullRequestSearchHistory"><![CDATA[{
+  "lastFilter": {
+    "state": "OPEN",
+    "assignee": "ysygi123"
+  }
+}]]></component>
+  <component name="GithubPullRequestsUISettings"><![CDATA[{
+  "selectedUrlAndAccountId": {
+    "url": "https://github.com/ysygi123/tg-gp.git",
+    "accountId": "cf33593e-b4ce-4185-9239-0e4129db670d"
+  }
+}]]></component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.0001702567952089" />
-      <entry key="MS500" value="1.1762872450605486" />
-      <entry key="S2" value="1.6479704827166668" />
-      <entry key="S5" value="1.8406633015798746" />
-      <entry key="S10" value="1.9168769282623894" />
-      <entry key="S30" value="1.9714870478824795" />
-      <entry key="S60" value="1.9856404252477065" />
-      <entry key="M2" value="1.9927942512160848" />
-      <entry key="M5" value="1.9971114456906947" />
-      <entry key="M10" value="1.9985546783680375" />
-      <entry key="M15" value="1.9990362199900669" />
-      <entry key="M30" value="1.9995179938300593" />
-      <entry key="H1" value="1.999758967866785" />
-      <entry key="H2" value="1.999879476670456" />
-      <entry key="H4" value="1.9999397365193845" />
-      <entry key="D1" value="1.9999899558343543" />
-      <entry key="W1" value="1.999998565113017" />
+      <entry key="MS100" value="1.0" />
+      <entry key="MS500" value="1.0" />
+      <entry key="S2" value="1.0" />
+      <entry key="S5" value="1.0" />
+      <entry key="S10" value="1.0" />
+      <entry key="S30" value="1.0" />
+      <entry key="S60" value="1.0000000000021927" />
+      <entry key="M2" value="1.0000020941087047" />
+      <entry key="M5" value="1.0081099281169" />
+      <entry key="M10" value="1.12735716607601" />
+      <entry key="M15" value="1.3189276928077627" />
+      <entry key="M30" value="1.7986584680258741" />
+      <entry key="H1" value="2.2638500357425833" />
+      <entry key="H2" value="2.5898742284548164" />
+      <entry key="H4" value="2.7831849186280415" />
+      <entry key="D1" value="2.9621147087857924" />
+      <entry key="W1" value="2.994543355622074" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -57,23 +75,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.9266390316120158" />
-      <entry key="MS500" value="1.1233704863786662" />
-      <entry key="S2" value="1.6062452032691659" />
-      <entry key="S5" value="1.8191040760585455" />
-      <entry key="S10" value="1.9051229415885813" />
-      <entry key="S30" value="1.9673351421532475" />
-      <entry key="S60" value="1.9835340840419262" />
-      <entry key="M2" value="1.9917333948345348" />
-      <entry key="M5" value="1.9966852470923868" />
-      <entry key="M10" value="1.9983412687685833" />
-      <entry key="M15" value="1.998893877896919" />
-      <entry key="M30" value="1.999446788252242" />
-      <entry key="H1" value="1.9997233564417227" />
-      <entry key="H2" value="1.9998616687984683" />
-      <entry key="H4" value="1.9999308320434743" />
-      <entry key="D1" value="1.9999884716800431" />
-      <entry key="W1" value="1.9999983530891356" />
+      <entry key="MS100" value="0.9526379980439373" />
+      <entry key="MS500" value="0.9903428719330246" />
+      <entry key="S2" value="0.9975769252644544" />
+      <entry key="S5" value="0.9990300646389034" />
+      <entry key="S10" value="0.9995149146655609" />
+      <entry key="S30" value="0.9998382787361629" />
+      <entry key="S60" value="0.9999191361007864" />
+      <entry key="M2" value="0.9999616602258077" />
+      <entry key="M5" value="1.0080920240938394" />
+      <entry key="M10" value="1.1273354799429123" />
+      <entry key="M15" value="1.3188995923164644" />
+      <entry key="M30" value="1.7986273311338443" />
+      <entry key="H1" value="2.2638261814944975" />
+      <entry key="H2" value="2.5898593975704594" />
+      <entry key="H4" value="2.783176642278749" />
+      <entry key="D1" value="2.9621131965802214" />
+      <entry key="W1" value="2.9945431361539736" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo"><![CDATA[{
@@ -156,5 +174,9 @@
   </component>
   <component name="TypeScriptGeneratedFilesManager">
     <option name="version" value="3" />
+  </component>
+  <component name="VcsManagerConfiguration">
+    <MESSAGE value="1" />
+    <option name="LAST_COMMIT_MESSAGE" value="1" />
   </component>
 </project>

@@ -47,33 +47,35 @@
           <label for="end-date">结束</label>
           <input id="end-date" name="end_date" type="date" required disabled>
         </div>
+        <div class="page-size-field">
+          <label for="page-size">每页条数</label>
+          <input id="page-size" name="page_size" type="number" min="1" step="1" value="40" required>
+        </div>
         <div class="filter-actions">
           <button type="submit" class="button primary">查询</button>
           <button type="button" class="button secondary" id="today">今天</button>
         </div>
       </form>
       <div id="table-status" class="table-status" role="status">正在读取策略记录…</div>
-      <div class="table-scroll" id="table-scroll" tabindex="0" aria-label="策略数据表，可横向滚动" hidden>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col" aria-sort="descending">信号时间 <span class="sort-arrow" aria-hidden="true">↓</span></th>
-              <th scope="col">标的</th>
-              <th scope="col" class="numeric">入场</th>
-              <th scope="col" class="numeric">止损</th>
-              <th scope="col" class="numeric">TP1</th>
-              <th scope="col" class="numeric">TP2</th>
-              <th scope="col" class="numeric">TP3</th>
-              <th scope="col" class="numeric">序列评分</th>
-              <th scope="col" class="numeric">技术评分</th>
-              <th scope="col" class="numeric">AI 评分</th>
-              <th scope="col">结果</th>
-              <th scope="col"><span class="sr-only">操作</span></th>
-            </tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </div>
+      <table id="signals-table" role="table" aria-label="策略数据" hidden>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" aria-sort="descending">信号时间 <span class="sort-arrow" aria-hidden="true">↓</span></th>
+            <th scope="col">标的</th>
+            <th scope="col" class="numeric">入场</th>
+            <th scope="col" class="numeric">止损</th>
+            <th scope="col" class="numeric">TP1</th>
+            <th scope="col" class="numeric">TP2</th>
+            <th scope="col" class="numeric">TP3</th>
+            <th scope="col" class="numeric">序列评分</th>
+            <th scope="col" class="numeric">技术评分</th>
+            <th scope="col" class="numeric">AI 评分</th>
+            <th scope="col">结果</th>
+            <th scope="col"><span class="sr-only">操作</span></th>
+          </tr>
+        </thead>
+        <tbody id="rows" role="rowgroup"></tbody>
+      </table>
       <footer class="pagination" id="pagination" hidden>
         <span id="page-count"></span>
         <div>

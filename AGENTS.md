@@ -6,15 +6,16 @@
 
 ## `GET /api/gp-data`
 
-查询 `gp_data`。默认使用北京时间当天，按 `date DESC, datetime DESC, id DESC` 排序。省略 `page` 时返回选定日期内的全部记录。
+查询 `gp_data`。默认使用北京时间当天，按 `date DESC, datetime DESC, id DESC` 排序。同时省略 `page` 和 `page_size` 时返回选定日期内的全部记录。
 
 | 参数 | 用法 |
 | --- | --- |
 | `date` | 单日查询，例如 `2026-12-07` |
 | `start_date`、`end_date` | 范围查询，两个参数都要填写，包含开始和结束当天 |
-| `page` | 可选正整数。传入时每页 40 条，超过最后一页时返回最后一页 |
+| `page` | 可选正整数。超过最后一页时返回最后一页 |
+| `page_size` | 可选正整数。只传 `page_size` 时返回第一页，只传 `page` 时默认每页 40 条 |
 
-日期格式为 `YYYY-MM-DD`。单日参数与范围参数互斥。日期无效、范围倒序或页码无效时返回 `400`。
+日期格式为 `YYYY-MM-DD`。单日参数与范围参数互斥。日期无效、范围倒序、页码或每页条数无效时返回 `400`。
 
 - `today` 是北京时间的当前日期。`start_date`、`end_date` 是实际查询边界。
 - `page`、`page_size`、`total` 是分页信息。全量返回时 `page` 为 `1`，`page_size` 等于 `total`。`take_profit`、`stop_loss` 分别统计查询范围中至少有一个止盈点触达、或已触达止损的策略数。
@@ -23,7 +24,7 @@
 ```sh
 curl --fail-with-body 'http://127.0.0.1:8080/api/gp-data?date=2026-12-07'
 curl --fail-with-body 'http://127.0.0.1:8080/api/gp-data?start_date=2026-11-01&end_date=2026-12-07'
-curl --fail-with-body 'http://127.0.0.1:8080/api/gp-data?start_date=2026-11-01&end_date=2026-12-07&page=2'
+curl --fail-with-body 'http://127.0.0.1:8080/api/gp-data?start_date=2026-11-01&end_date=2026-12-07&page=2&page_size=100'
 ```
 
 ## `POST /api/import`
@@ -49,6 +50,10 @@ curl --fail-with-body 'http://127.0.0.1:8080/api/import' \
 `gp_name` 保存去掉末尾 `.P` 的标的，例如 `CRCLUSDT.P` 保存为 `CRCLUSDT`。`messages` 保留 Telegram 导出的原始名称和文本。一次导入在同一事务中完成，并通过 MySQL 命名锁串行化。相同文件重传不会插入重复策略。
 
 接口使用 `{"error":"…"}` 返回错误。格式或频道错误为 `400`，已有导入占用锁时为 `409`，文件超限为 `413`，数据库操作失败为 `500`。
+
+## 币安合约行情
+
+币安合约行情对外提供 `GET /api/market/klines`、`GET /api/market/top-long-short-account-ratio` 和 `GET /api/market/top-long-short-position-ratio`。上游对应关系、参数、字段口径与错误处理见 [币安行情接口文档](docs/binance-market-api.md)。AI 可以通过同一服务的 `GET /api/market/openapi.json`，或直接读取 [OpenAPI 文件](web/api/market/openapi.json)。行情实现位于 `market.go`，只在调用方请求时访问币安。
 
 ## 验证改动
 

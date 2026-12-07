@@ -90,9 +90,18 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	pageSize := 40
+	if raw := query.Get("page_size"); raw != "" {
+		pageSize, err = strconv.Atoi(raw)
+		if err != nil || pageSize < 1 {
+			writeError(w, http.StatusBadRequest, "每页条数必须是正整数")
+			return
+		}
+		page = max(1, page)
+	}
 
 	result, err := app.querySignals(r, signalPage{
-		Today: today, StartDate: start, EndDate: end, Page: page,
+		Today: today, StartDate: start, EndDate: end, Page: page, PageSize: pageSize,
 		Items: []signalRow{},
 	})
 	if err != nil {
@@ -133,8 +142,7 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 		result.Page = 1
 		result.PageSize = result.Total
 	} else {
-		result.PageSize = 40
-		lastPage := max(1, (result.Total+result.PageSize-1)/result.PageSize)
+		lastPage := max(1, 1+(result.Total-1)/result.PageSize)
 		result.Page = min(result.Page, lastPage)
 		query += " LIMIT ? OFFSET ?"
 		args = append(args, result.PageSize, (result.Page-1)*result.PageSize)

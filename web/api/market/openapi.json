@@ -1,0 +1,543 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GP 策略台币安行情 API",
+    "version": "1.0.0",
+    "description": "币安合约行情的只读接口。价格、数量和比例使用字符串，时间使用 Unix 毫秒。"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/api/market/klines": {
+      "get": {
+        "operationId": "getMarketKlines",
+        "summary": "查询合约成交 K 线",
+        "description": "最近一根 K 线可能还在形成。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Symbol"
+          },
+          {
+            "$ref": "#/components/parameters/Interval"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回记录数的上限",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1500,
+              "default": 500
+            }
+          },
+          {
+            "$ref": "#/components/parameters/StartTime"
+          },
+          {
+            "$ref": "#/components/parameters/EndTime"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "行情查询成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KlineResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "451": {
+            "$ref": "#/components/responses/Error451"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/api/market/top-long-short-account-ratio": {
+      "get": {
+        "operationId": "getTopLongShortAccountRatio",
+        "summary": "查询大户账户数多空比",
+        "description": "按多仓和空仓账户数量统计。币安仅提供最近 30 天的数据。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Symbol"
+          },
+          {
+            "$ref": "#/components/parameters/Period"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回记录数的上限",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 30
+            }
+          },
+          {
+            "$ref": "#/components/parameters/StartTime"
+          },
+          {
+            "$ref": "#/components/parameters/EndTime"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "行情查询成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatioResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "451": {
+            "$ref": "#/components/responses/Error451"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/api/market/top-long-short-position-ratio": {
+      "get": {
+        "operationId": "getTopLongShortPositionRatio",
+        "summary": "查询大户持仓量多空比",
+        "description": "按大户多仓和空仓持仓量统计。币安仅提供最近 30 天的数据。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Symbol"
+          },
+          {
+            "$ref": "#/components/parameters/Period"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回记录数的上限",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 30
+            }
+          },
+          {
+            "$ref": "#/components/parameters/StartTime"
+          },
+          {
+            "$ref": "#/components/parameters/EndTime"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "行情查询成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatioResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "451": {
+            "$ref": "#/components/responses/Error451"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Symbol": {
+        "name": "symbol",
+        "in": "query",
+        "description": "币安合约标的。自动转为大写并去掉末尾 .P",
+        "schema": {
+          "type": "string",
+          "examples": [
+            "BTCUSDT"
+          ]
+        },
+        "required": true
+      },
+      "Interval": {
+        "name": "interval",
+        "in": "query",
+        "description": "K 线周期，区分大小写",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "1m",
+            "3m",
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "8h",
+            "12h",
+            "1d",
+            "3d",
+            "1w",
+            "1M"
+          ]
+        },
+        "required": true
+      },
+      "Period": {
+        "name": "period",
+        "in": "query",
+        "description": "大户多空比统计周期",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "2h",
+            "4h",
+            "6h",
+            "12h",
+            "1d"
+          ]
+        },
+        "required": true
+      },
+      "StartTime": {
+        "name": "start_time",
+        "in": "query",
+        "description": "起始时间，需小于或等于 end_time",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Unix 毫秒时间戳"
+        }
+      },
+      "EndTime": {
+        "name": "end_time",
+        "in": "query",
+        "description": "结束时间",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Unix 毫秒时间戳"
+        }
+      }
+    },
+    "schemas": {
+      "KlineResult": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "interval",
+          "items"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "币安合约标的，例如 BTCUSDT"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "3m",
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "8h",
+              "12h",
+              "1d",
+              "3d",
+              "1w",
+              "1M"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kline"
+            }
+          }
+        }
+      },
+      "RatioResult": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "period",
+          "items"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "币安合约标的，例如 BTCUSDT"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "12h",
+              "1d"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ratio"
+            }
+          }
+        }
+      },
+      "Kline": {
+        "type": "object",
+        "required": [
+          "open_time",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "close_time",
+          "quote_volume",
+          "trade_count",
+          "taker_buy_volume",
+          "taker_buy_quote_volume"
+        ],
+        "properties": {
+          "open_time": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix 毫秒时间戳"
+          },
+          "open": {
+            "type": "string",
+            "description": "开盘价"
+          },
+          "high": {
+            "type": "string",
+            "description": "最高价"
+          },
+          "low": {
+            "type": "string",
+            "description": "最低价"
+          },
+          "close": {
+            "type": "string",
+            "description": "收盘价"
+          },
+          "volume": {
+            "type": "string",
+            "description": "基础资产成交量"
+          },
+          "close_time": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix 毫秒时间戳"
+          },
+          "quote_volume": {
+            "type": "string",
+            "description": "计价资产成交额"
+          },
+          "trade_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "成交笔数"
+          },
+          "taker_buy_volume": {
+            "type": "string",
+            "description": "主动买入成交量"
+          },
+          "taker_buy_quote_volume": {
+            "type": "string",
+            "description": "主动买入成交额"
+          }
+        }
+      },
+      "Ratio": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "long_short_ratio",
+          "long_share",
+          "short_share"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix 毫秒时间戳"
+          },
+          "long_short_ratio": {
+            "type": "string",
+            "description": "多头与空头的比值"
+          },
+          "long_share": {
+            "type": "string",
+            "description": "多头占比，例如 0.65 表示 65%"
+          },
+          "short_share": {
+            "type": "string",
+            "description": "空头占比"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "error"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INVALID_QUERY",
+              "UPSTREAM_BAD_QUERY",
+              "UPSTREAM_RATE_LIMIT",
+              "UPSTREAM_RESTRICTED",
+              "UPSTREAM_AUTH",
+              "UPSTREAM_ERROR",
+              "UPSTREAM_UNAVAILABLE",
+              "UPSTREAM_INVALID_RESPONSE",
+              "UPSTREAM_TIMEOUT"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "description": "错误描述"
+          },
+          "upstream_status": {
+            "type": "integer",
+            "description": "币安 HTTP 状态"
+          },
+          "upstream_code": {
+            "type": "integer",
+            "description": "币安错误码"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "查询参数无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "币安限流",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "币安提供的重试等待秒数或 HTTP 日期",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Error451": {
+        "description": "币安拒绝提供该请求的数据",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error502": {
+        "description": "币安鉴权、连接、HTTP 或数据格式错误",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error504": {
+        "description": "币安响应超时",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

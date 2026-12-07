@@ -24,6 +24,7 @@ const exportChannelID = 2888987782
 type application struct {
 	db       *sql.DB
 	location *time.Location
+	market   marketClient
 }
 
 func main() {
@@ -64,7 +65,7 @@ func run() error {
 		return err
 	}
 
-	app := &application{db: db, location: location}
+	app := &application{db: db, location: location, market: newMarketClient(os.Getenv("BINANCE_API_KEY"))}
 	server := &http.Server{
 		Addr:              env("HTTP_ADDR", "0.0.0.0:8080"),
 		Handler:           app.routes(),
@@ -86,6 +87,9 @@ func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/gp-data", app.listSignals)
 	mux.HandleFunc("POST /api/import", app.importExport)
+	mux.HandleFunc("GET /api/market/klines", app.market.klines)
+	mux.HandleFunc("GET /api/market/top-long-short-account-ratio", app.market.ratios(binanceAccountRatioPath))
+	mux.HandleFunc("GET /api/market/top-long-short-position-ratio", app.market.ratios(binancePositionRatioPath))
 	mux.Handle("GET /", http.FileServerFS(assets))
 	return mux
 }
