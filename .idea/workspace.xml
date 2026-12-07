@@ -5,42 +5,28 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/migrations/003_strategy_training.sql" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/market.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/requirements.txt" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/strategy.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo18" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo19" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo20" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo21" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo22" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo23" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo24" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo25" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo26" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo27" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo28" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo29" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo30" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo31" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo32" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo33" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/gp/ml_backtest_runs.ibd" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/gp/ml_backtest_signals.ibd" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/gp/ml_market_cache.ibd" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docker-mysql/data/gp/ml_models.ibd" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#ib_16384_0.dblwr" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/#ib_16384_0.dblwr" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo17" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo17" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo18_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo19_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo20_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo21_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo22_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo23_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo24_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo25_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo26_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo27_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo28_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo29_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo30_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo31_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo32_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/#innodb_redo/#ib_redo33_tmp" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/binlog.000002" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/binlog.000002" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/ibdata1" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/ibdata1" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/mysql.ibd" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/mysql.ibd" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/undo_001" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/undo_001" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docker-mysql/data/undo_002" beforeDir="false" afterPath="$PROJECT_DIR$/docker-mysql/data/undo_002" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/main.go" beforeDir="false" afterPath="$PROJECT_DIR$/main.go" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
