@@ -36,9 +36,10 @@ type backtestReport struct {
 }
 
 type backtestModelMetrics struct {
-	Test        backtestMetrics                    `json:"test"`
-	MatchedTest *backtestMetrics                   `json:"matched_test,omitempty"`
-	ByStrategy  map[string]backtestStrategyMetrics `json:"by_strategy,omitempty"`
+	Test            backtestMetrics                    `json:"test"`
+	MatchedTest     *backtestMetrics                   `json:"matched_test,omitempty"`
+	ByStrategy      map[string]backtestStrategyMetrics `json:"by_strategy,omitempty"`
+	HighOnlyCutoffs *map[string]float64                `json:"high_only_cutoffs,omitempty"`
 }
 
 type backtestStrategyMetrics struct {
@@ -56,6 +57,7 @@ type backtestMetrics struct {
 type backtestTradeStats struct {
 	Trades      int      `json:"trades"`
 	WinRate     *float64 `json:"win_rate"`
+	StopRate    *float64 `json:"stop_rate"`
 	NetPnL      float64  `json:"net_pnl_u"`
 	MaxDrawdown float64  `json:"realized_max_drawdown_u"`
 }

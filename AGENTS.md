@@ -2,7 +2,7 @@
 
 这是一个通过 Go 和 MySQL 查看 Telegram 策略的本地应用。`main.go` 配置数据库、HTTP 路由和内嵌静态资源。`list.go` 负责查询，`telegram.go` 解析频道导出，`import.go` 执行事务写入。`web/` 中的 HTML、CSS 和 JavaScript 由 Go 服务直接提供。
 
-在项目根目录运行 `go run .`。HTTP 默认监听 `0.0.0.0:8080`，本机用 `http://127.0.0.1:8080`，局域网设备用服务所在电脑的局域网 IPv4 地址。前端和 API 共用这个端口，可用 `HTTP_ADDR` 覆盖。默认 MySQL 地址为 `127.0.0.1:33306`，数据库为 `gp`。环境变量与 SQL 迁移见 [README.md](README.md)。`docker-mysql/data/` 是运行中的 MySQL 数据目录。
+在项目根目录运行 `go run .`。HTTP 默认监听 `127.0.0.1:8080`，前端、查询 API 和训练 API 共用这个端口，可用 `HTTP_ADDR` 覆盖。默认 MySQL 地址为 `127.0.0.1:33306`，数据库为 `gp`。环境变量与 SQL 迁移见 [README.md](README.md)。`docker-mysql/data/` 是运行中的 MySQL 数据目录。
 
 首次接手时可从 [项目导航](docs/project-guide.md) 查找文件、表和验证方法。训练与模拟成交的口径见 [训练与回测](docs/strategy-training.md)。
 

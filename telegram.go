@@ -166,6 +166,30 @@ func telegramText(raw json.RawMessage) (string, error) {
 	return text.String(), nil
 }
 
+func telegramDirection(raw json.RawMessage) string {
+	if len(raw) > 0 && raw[0] == '{' {
+		var message telegramMessage
+		if err := json.Unmarshal(raw, &message); err != nil {
+			return ""
+		}
+		raw = message.Text
+	}
+	text, err := telegramText(raw)
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(text, "\n")
+	long := strings.Contains(first, "做多")
+	short := strings.Contains(first, "做空")
+	if long && !short {
+		return "long"
+	}
+	if short && !long {
+		return "short"
+	}
+	return ""
+}
+
 func parseSignal(message telegramMessage, raw json.RawMessage, name, text string, location *time.Location) (signal, error) {
 	if message.ID <= 0 || message.ID > math.MaxInt32 {
 		return signal{}, errors.New("Telegram 消息 ID 超出有效范围")

@@ -15,8 +15,9 @@ import joblib
 import sklearn
 
 from .market import Client, Market
-from .model import predict, train_models
-from .strategy import RATIO_FEATURES, ReplayRules, SHANGHAI, Signal, features, hourly_feature_start, positioning_features, replay, signal_sequence
+from .model import passes_high_score, predict, train_models
+from .strategy import (LEGACY_BTC_FEATURES, RATIO_FEATURES, ReplayRules, SHANGHAI, Signal, features,
+                       legacy_btc_features, positioning_features, replay, signal_sequence)
 
 
 def read_signals(client, start, end):
@@ -26,7 +27,7 @@ def read_signals(client, start, end):
     return result["items"]
 
 
-def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, btc, use_positioning):
+def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning):
     market = Market(client, symbol, as_of_ms, use_kline_archive=True)
     rows = []
     sequence = list(signal_sequence(signals))
@@ -45,7 +46,7 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, btc, use_
                   "channel_model_pass": signal.channel["reported_model"],
                   "channel_rule_pass": signal.channel["reported_rule"]}
         row = {"signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms, "detail": detail}
-        vector = features(signal, market, btc)
+        vector = features(signal, market)
         if vector and use_positioning:
             extra = positioning_features(market, signal.available_ms)
             if extra:
@@ -85,16 +86,10 @@ def train(client, args):
         raise RuntimeError("日期范围内没有有效群单")
     print(f"开始回放 {count_in_range} 笔、{len(grouped)} 个标的", file=sys.stderr, flush=True)
     as_of_ms = time.time_ns() // 1_000_000
-    signal_times = [signal.available_ms for group in grouped.values() for signal in group]
-    btc_market = Market(client, "BTCUSDT", as_of_ms, use_kline_archive=True)
-    btc = btc_market.candles("1h", hourly_feature_start(min(signal_times)), max(signal_times))
-    if not btc:
-        raise RuntimeError("币安未返回该区间的 BTC 小时行情")
-
     rules = ReplayRules(args.entry_minutes, args.hold_minutes, args.fee_bps, args.slippage_bps)
-    market_failures = list(btc_market.failures.values())
+    market_failures = []
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
-        work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms, rules, btc, args.positioning): symbol
+        work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms, rules, args.positioning): symbol
                 for symbol, group in grouped.items()}
         for count, task in enumerate(as_completed(work), 1):
             try:
@@ -113,7 +108,8 @@ def train(client, args):
         "end_date": args.end.isoformat(), "as_of_ms": as_of_ms, "positioning": args.positioning,
         "target_coverage": args.target_coverage, "size_threshold": args.size_threshold,
         "high_notional_u": args.high_notional, "low_notional_u": args.low_notional,
-        "sklearn_version": sklearn.__version__, "implementation_version": 8,
+        "sklearn_version": sklearn.__version__, "implementation_version": 11,
+        "kline_scope": "signal_symbol",
         "channel_features": True, "take_profit_plan": "channel_tp1_breakeven",
         "same_symbol_cooldown_minutes": 60, "historical_klines": "binance_archive_with_go_api_fallback",
     }
@@ -160,24 +156,32 @@ def score(client, args):
         raise RuntimeError("群单的可用时间晚于当前时间")
     artifact = client.get_blob(f"/api/ml/runs/{run_id}/models/{args.variant}")
     bundle = joblib.load(io.BytesIO(artifact))
-    btc = Market(client, "BTCUSDT", now).candles("1h", hourly_feature_start(signal.available_ms), signal.available_ms)
+    model_features = set(bundle["features"])
     market = Market(client, signal.symbol, now)
-    vector = features(signal, market, btc)
+    vector = features(signal, market)
     if not vector:
         raise RuntimeError("缺少信号发出前的完整 K 线")
-    if any(name in RATIO_FEATURES for name in bundle["features"]):
+    if model_features.intersection(LEGACY_BTC_FEATURES):
+        benchmark = legacy_btc_features(Market(client, "BTCUSDT", now), signal.available_ms)
+        if benchmark is None:
+            raise RuntimeError("所选旧批次需要信号发出前的 BTC 小时行情")
+        vector.update(benchmark)
+    if model_features.intersection(RATIO_FEATURES):
         extra = positioning_features(market, signal.available_ms)
         if extra is None:
             raise RuntimeError("缺少信号发出前的大户指标，可指定 --variant klines")
         vector.update(extra)
     vector.update(signal.channel["features"])
-    probability = float(predict(bundle, [[vector[name] for name in bundle["features"]]])[0])
+    kind = signal.strategy_type or "unknown"
+    probability = float(predict(bundle, [[vector[name] for name in bundle["features"]]], [kind])[0])
+    cutoff = bundle["high_only_cutoffs"].get(kind) if "high_only_cutoffs" in bundle else bundle["high_only_cutoff"]
     return {"run_id": run_id, "signal_id": signal.id, "symbol": signal.symbol, "variant": args.variant,
-            "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": bundle["high_only_cutoff"]}
+            "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": cutoff,
+            "passes_high_only": passes_high_score(probability, cutoff)}
 
 
 def parser():
-    commands = argparse.ArgumentParser(description="GP 群单 Gradient Boosting 训练及打分")
+    commands = argparse.ArgumentParser(description="GP 群单模型训练及打分")
     commands.add_argument("--api-url", default=os.environ.get("GP_API_URL", "http://127.0.0.1:8080"))
     commands.add_argument("--kline-weight-per-second", type=float, default=24)
     modes = commands.add_subparsers(dest="mode", required=True)
@@ -189,7 +193,7 @@ def parser():
     run.add_argument("--hold-minutes", type=int, help="可选的模拟持仓上限，省略时持有到策略出场或行情截止")
     run.add_argument("--fee-bps", type=float, default=5)
     run.add_argument("--slippage-bps", type=float, default=2)
-    run.add_argument("--target-coverage", type=float, default=0.5)
+    run.add_argument("--target-coverage", type=float, default=0.5, help="校准期高分筛选覆盖率上限，默认 0.5")
     run.add_argument("--size-threshold", type=float, default=0.5)
     run.add_argument("--high-notional", type=float, default=25)
     run.add_argument("--low-notional", type=float, default=12)
@@ -205,9 +209,6 @@ def parser():
 def main():
     input_parser = parser()
     args = input_parser.parse_args()
-    token = os.environ.get("TRAINING_API_TOKEN")
-    if not token:
-        input_parser.error("需要设置与 Go 服务端相同的 TRAINING_API_TOKEN")
     if not math.isfinite(args.kline_weight_per_second) or args.kline_weight_per_second <= 0:
         input_parser.error("K 线每秒权重需要是正数")
     if args.mode == "train":
@@ -218,7 +219,7 @@ def main():
             input_parser.error("覆盖率和仓位阈值必须介于 0 和 1 之间")
         if min(args.workers, args.entry_minutes) < 1 or (args.hold_minutes is not None and args.hold_minutes < 1):
             input_parser.error("并发、入场时限及显式指定的持仓时限必须为正整数")
-    client = Client(args.api_url, token, args.kline_weight_per_second)
+    client = Client(args.api_url, args.kline_weight_per_second)
     try:
         output = train(client, args) if args.mode == "train" else score(client, args)
     except (RuntimeError, ValueError, OSError) as error:

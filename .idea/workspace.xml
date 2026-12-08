@@ -5,20 +5,26 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/training/channel.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/backtest_view.go" beforeDir="false" afterPath="$PROJECT_DIR$/backtest_view.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/binance-market-api.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/binance-market-api.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/docs/project-guide.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/project-guide.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/strategy-commands.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-commands.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/strategy-commands.md" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/main.go" beforeDir="false" afterPath="$PROJECT_DIR$/main.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/telegram.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training.go" beforeDir="false" afterPath="$PROJECT_DIR$/training.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/market.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/market.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training/strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/strategy.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training/test_strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -43,23 +49,23 @@
 }</component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.0" />
-      <entry key="MS500" value="1.0" />
-      <entry key="S2" value="1.0" />
-      <entry key="S5" value="1.0" />
-      <entry key="S10" value="1.0" />
-      <entry key="S30" value="1.0" />
-      <entry key="S60" value="1.0000000000021927" />
-      <entry key="M2" value="1.0000020941087047" />
-      <entry key="M5" value="1.0081099281169" />
-      <entry key="M10" value="1.12735716607601" />
-      <entry key="M15" value="1.3189276928077627" />
-      <entry key="M30" value="1.7986584680258741" />
-      <entry key="H1" value="2.2638500357425833" />
-      <entry key="H2" value="2.5898742284548164" />
-      <entry key="H4" value="2.7831849186280415" />
-      <entry key="D1" value="2.9621147087857924" />
-      <entry key="W1" value="2.994543355622074" />
+      <entry key="MS100" value="1.0017121205494455" />
+      <entry key="MS500" value="1.2797092752589279" />
+      <entry key="S2" value="1.72723825656329" />
+      <entry key="S5" value="1.8803810518326864" />
+      <entry key="S10" value="1.9382862312922888" />
+      <entry key="S30" value="1.9789904330829886" />
+      <entry key="S60" value="1.9894394539782327" />
+      <entry key="M2" value="1.9947111045317851" />
+      <entry key="M5" value="2.02899943296202" />
+      <entry key="M10" value="2.5636328205058874" />
+      <entry key="M15" value="3.5052603200904917" />
+      <entry key="M30" value="6.124657532825724" />
+      <entry key="H1" value="8.961260384325236" />
+      <entry key="H2" value="11.11119704836569" />
+      <entry key="H4" value="12.44743979781817" />
+      <entry key="D1" value="13.724625444733169" />
+      <entry key="W1" value="13.960231149943182" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -81,23 +87,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.9526379980439373" />
-      <entry key="MS500" value="0.9903428719330246" />
-      <entry key="S2" value="0.9975769252644544" />
-      <entry key="S5" value="0.9990300646389034" />
-      <entry key="S10" value="0.9995149146655609" />
-      <entry key="S30" value="0.9998382787361629" />
-      <entry key="S60" value="0.9999191361007864" />
-      <entry key="M2" value="0.9999616602258077" />
-      <entry key="M5" value="1.0080920240938394" />
-      <entry key="M10" value="1.1273354799429123" />
-      <entry key="M15" value="1.3188995923164644" />
-      <entry key="M30" value="1.7986273311338443" />
-      <entry key="H1" value="2.2638261814944975" />
-      <entry key="H2" value="2.5898593975704594" />
-      <entry key="H4" value="2.783176642278749" />
-      <entry key="D1" value="2.9621131965802214" />
-      <entry key="W1" value="2.9945431361539736" />
+      <entry key="MS100" value="0.9672428988025662" />
+      <entry key="MS500" value="1.2580806912863562" />
+      <entry key="S2" value="1.7157433999007443" />
+      <entry key="S5" value="1.8749411663474043" />
+      <entry key="S10" value="1.935406698239605" />
+      <entry key="S30" value="1.9779931527634846" />
+      <entry key="S60" value="1.988936006131055" />
+      <entry key="M2" value="1.9944581685730123" />
+      <entry key="M5" value="2.0288972474373574" />
+      <entry key="M10" value="2.5635748630903863" />
+      <entry key="M15" value="3.5052119351673117" />
+      <entry key="M30" value="6.124615052965084" />
+      <entry key="H1" value="8.961226121146757" />
+      <entry key="H2" value="11.111174121216184" />
+      <entry key="H4" value="12.447426374474716" />
+      <entry key="D1" value="13.724622878335174" />
+      <entry key="W1" value="13.960230774396557" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -163,8 +169,8 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-gosdk-63c95d513abe-57f1b89dcace-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.7307.354" />
-        <option value="bundled-js-predefined-d6986cc7102b-56aff7b04f6f-JavaScript-GO-263.7307.354" />
+        <option value="bundled-gosdk-63c95d513abe-4afed295b7f6-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.8311.214" />
+        <option value="bundled-js-predefined-d6986cc7102b-9f26556bf277-JavaScript-GO-263.8311.214" />
       </set>
     </attachedChunks>
   </component>

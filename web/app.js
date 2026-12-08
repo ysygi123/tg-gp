@@ -26,14 +26,20 @@ const exitNames = { tp1: "第一档止盈", tp2: "第二档止盈", tp3: "第三
 const strategyNames = { trend: "趋势", range: "震荡" };
 const messageFormatNames = { legacy_volatility: "波动等级与文字描述", atr_volume: "ATR 与成交量比",
   december_position: "含大户人均仓位", basic: "基础字段" };
+mountSignalResults(byId("list-results"));
+mountSignalResults(byId("history-results"), "history-");
 const filter = byId("filter");
-const singleDay = byId("date");
-const startDate = byId("start-date");
-const endDate = byId("end-date");
+const statsFilter = byId("stats-filter");
+const statsBoard = byId("stats-board");
+const listStats = byId("symbol-stats");
+const boardStats = byId("board-symbol-stats");
+const statsStatus = byId("stats-status");
 const pageSize = byId("page-size");
 const table = byId("signals-table");
 const pagination = byId("pagination");
 const tableStatus = byId("table-status");
+const historyDialog = byId("history-dialog");
+const historyDirectionStats = byId("history-direction-stats");
 const importDialog = byId("import-dialog");
 const importForm = byId("import-form");
 const exportFile = byId("export-file");
@@ -45,6 +51,13 @@ const importResult = byId("import-result");
 let activeQuery = { page_size: pageSize.valueAsNumber };
 let activePage = 1;
 let controller;
+let activeStatsQuery = { all_dates: "1" };
+let statsController;
+let listStatsSort = {};
+let boardStatsSort = {};
+let historySymbol;
+let historyPage;
+let historyController;
 let backtests = [];
 let selectedBacktest;
 
@@ -55,13 +68,49 @@ function node(tag, text = "", className = "") {
   return element;
 }
 
-function syncDateMode() {
-  const range = filter.elements.mode.value === "range";
-  byId("day-fields").hidden = range;
-  byId("range-fields").hidden = !range;
-  singleDay.disabled = range;
-  startDate.disabled = !range;
-  endDate.disabled = !range;
+function mountSignalResults(container, prefix = "") {
+  const content = byId("signal-results").content.cloneNode(true);
+  for (const element of content.querySelectorAll("[id]")) element.id = prefix + element.id;
+  container.append(content);
+}
+
+function mountScopeFields(form, mode, prefix = "") {
+  const fields = byId("scope-fields").content.cloneNode(true);
+  for (const field of fields.querySelectorAll("[id]")) field.id = prefix + field.id;
+  for (const label of fields.querySelectorAll("label[for]")) label.htmlFor = prefix + label.htmlFor;
+  form.prepend(fields);
+  form.elements.mode.value = mode;
+  syncDateMode(form);
+  form.addEventListener("change", (event) => {
+    if (event.target.name === "mode") syncDateMode(form);
+  });
+}
+
+function syncDateMode(form) {
+  const { mode, date, start_date, end_date } = form.elements;
+  const day = mode.value === "day";
+  const range = mode.value === "range";
+  form.querySelector(".day-fields").hidden = !day;
+  form.querySelector(".range-fields").hidden = !range;
+  date.disabled = !day;
+  start_date.disabled = !range;
+  end_date.disabled = !range;
+}
+
+function scopeQuery(form) {
+  const { mode, symbol, date, start_date, end_date } = form.elements;
+  const query = {};
+  if (mode.value === "all") query.all_dates = "1";
+  else if (mode.value === "range") {
+    query.start_date = start_date.value;
+    query.end_date = end_date.value;
+  } else if (date.value) query.date = date.value;
+  if (symbol.value.trim()) query.symbol = symbol.value.trim();
+  return query;
+}
+
+function fillFilterDates(form, today) {
+  for (const field of ["date", "start_date", "end_date"]) form.elements[field].value ||= today;
 }
 
 async function fetchJSON(url, options) {
@@ -110,13 +159,16 @@ function selectBacktest(run) {
   const rows = [];
   let samples = 0;
   for (const [key, name] of modelEntries) {
-    const metrics = report.variants[key][paired ? "matched_test" : "test"];
+    const variant = report.variants[key];
+    const metrics = variant[paired ? "matched_test" : "test"];
     if (!samples) {
       samples = metrics.samples;
       rows.push(backtestMetricRow("全部跟单", metrics.all_follow));
     }
+    const filter = variant.high_only_cutoffs && !Object.keys(variant.high_only_cutoffs).length
+      ? " · 校准未通过" : " · 只做高分单";
     rows.push(
-      backtestMetricRow(name + " · 只做高分单", metrics.high_scores_only),
+      backtestMetricRow(name + filter, metrics.high_scores_only),
       backtestMetricRow(name + " · 按分数调仓", metrics.score_sizing),
     );
   }
@@ -147,7 +199,6 @@ function selectBacktest(run) {
     "60 分钟内重复信号 " + number.format(report.replay_status_counts?.repeat_within_hour || 0) + " 笔",
   ].filter(Boolean).join(" · ");
   byId("view-test-signals").disabled = !testStart || !settings.end_date;
-  byId("backtest-score-header").hidden = false;
   byId("backtest-report").hidden = false;
 }
 
@@ -158,6 +209,7 @@ function backtestMetricRow(label, stats) {
   const pnlClass = stats.net_pnl_u > 0 ? "numeric long" : stats.net_pnl_u < 0 ? "numeric short" : "numeric";
   row.append(name, node("td", number.format(stats.trades), "numeric"),
     node("td", percent(stats.win_rate), "numeric"),
+    node("td", percent(stats.stop_rate), "numeric"),
     node("td", signedAmount.format(stats.net_pnl_u) + " U", pnlClass),
     node("td", score.format(stats.realized_max_drawdown_u) + " U", "numeric"));
   return row;
@@ -167,37 +219,73 @@ async function load(page = 1) {
   controller?.abort();
   const request = new AbortController();
   controller = request;
-  const params = new URLSearchParams({ ...activeQuery, page });
+  const params = new URLSearchParams({ ...activeQuery, ...listStatsSort, page });
   if (selectedBacktest) params.set("backtest_run_id", selectedBacktest.id);
   table.setAttribute("aria-busy", "true");
+  listStats.setAttribute("aria-busy", "true");
   byId("previous").disabled = true;
   byId("next").disabled = true;
-  if (table.hidden) setTableStatus("正在读取策略记录…");
+  if (table.hidden) setTableStatus(tableStatus, "正在读取策略记录…");
 
   try {
     const data = await fetchJSON("/api/gp-data?" + params, { signal: request.signal });
     if (request.signal.aborted) return;
-    singleDay.value ||= data.today;
-    startDate.value ||= data.today;
-    endDate.value ||= data.today;
+    fillFilterDates(filter, data.today);
     activePage = data.page;
     renderPage(data);
   } catch (error) {
     if (request.signal.aborted) return;
     table.hidden = true;
     pagination.hidden = true;
+    listStats.hidden = true;
     for (const id of ["metric-total", "metric-profit", "metric-stop"]) byId(id).textContent = "—";
     byId("active-period").textContent = "";
-    setTableStatus(error.message, true);
+    setTableStatus(tableStatus, error.message, true);
   } finally {
-    if (!request.signal.aborted) table.setAttribute("aria-busy", "false");
+    if (!request.signal.aborted) {
+      table.setAttribute("aria-busy", "false");
+      listStats.setAttribute("aria-busy", "false");
+    }
   }
 }
 
-function setTableStatus(message, error = false) {
-  tableStatus.hidden = !message;
-  tableStatus.textContent = message;
-  tableStatus.classList.toggle("error", error);
+function setTableStatus(status, message, error = false) {
+  status.hidden = !message;
+  status.textContent = message;
+  status.classList.toggle("error", error);
+}
+
+function formatScope(data) {
+  const period = data.all_dates ? "全部日期" : data.start_date === data.end_date
+    ? data.start_date
+    : data.start_date + " 至 " + data.end_date;
+  return data.symbol ? data.symbol + " · " + period : period;
+}
+
+async function loadStatistics() {
+  statsController?.abort();
+  const request = new AbortController();
+  statsController = request;
+  const period = byId("stats-period");
+  boardStats.setAttribute("aria-busy", "true");
+  if (boardStats.hidden) setTableStatus(statsStatus, "正在读取标的统计…");
+
+  try {
+    const params = new URLSearchParams({ ...activeStatsQuery, ...boardStatsSort });
+    const data = await fetchJSON("/api/gp-data/symbol-stats?" + params, { signal: request.signal });
+    if (request.signal.aborted) return;
+    fillFilterDates(statsFilter, data.today);
+    period.textContent = formatScope(data) + " · " + number.format(data.items.length) + " 个标的";
+    renderSymbolStats(boardStats, data.items, boardStatsSort);
+    setTableStatus(statsStatus, data.items.length ? "" : "当前查询暂无标的统计。");
+  } catch (error) {
+    if (request.signal.aborted) return;
+    boardStats.hidden = true;
+    period.textContent = "";
+    setTableStatus(statsStatus, error.message, true);
+  } finally {
+    if (!request.signal.aborted) boardStats.setAttribute("aria-busy", "false");
+  }
 }
 
 function renderPage(data) {
@@ -205,25 +293,149 @@ function renderPage(data) {
   byId("metric-profit").textContent = number.format(data.take_profit);
   byId("metric-stop-label").textContent = data.backtest_stop_loss == null ? "已记录止损" : "本批次回测止损";
   byId("metric-stop").textContent = number.format(data.backtest_stop_loss ?? data.stop_loss);
-  byId("active-period").textContent = data.start_date === data.end_date
-    ? data.start_date
-    : data.start_date + " 至 " + data.end_date;
+  byId("active-period").textContent = formatScope(data);
+  renderSymbolStats(listStats, data.symbol_stats ?? [], listStatsSort);
+  renderSignalResults(data);
+}
 
+function renderSignalResults(data, prefix = "") {
+  const showBacktest = Boolean(data.backtest_run_id);
+  byId(prefix + "backtest-score-header").hidden = !showBacktest;
   const rows = document.createDocumentFragment();
-  for (const item of data.items) rows.append(renderRow(item));
-  byId("rows").replaceChildren(rows);
-  table.hidden = data.total === 0;
-  setTableStatus(data.total ? "" : "此日期内暂无策略记录。");
-  pagination.hidden = data.total === 0;
+  for (const item of data.items) rows.append(renderRow(item, showBacktest));
+  byId(prefix + "rows").replaceChildren(rows);
+  byId(prefix + "signals-table").hidden = data.total === 0;
+  setTableStatus(byId(prefix + "table-status"), data.total ? "" : "当前查询暂无策略记录。");
+  byId(prefix + "pagination").hidden = data.total === 0;
   if (!data.total) return;
 
   const lastPage = Math.ceil(data.total / data.page_size);
   const first = (data.page - 1) * data.page_size + 1;
   const last = first + data.items.length - 1;
-  byId("page-count").textContent = number.format(first) + "–" + number.format(last) + " / " + number.format(data.total) + " 条";
-  byId("page-number").textContent = data.page + " / " + lastPage;
-  byId("previous").disabled = data.page === 1;
-  byId("next").disabled = data.page === lastPage;
+  byId(prefix + "page-count").textContent = number.format(first) + "–" + number.format(last) + " / " + number.format(data.total) + " 条";
+  byId(prefix + "page-number").textContent = data.page + " / " + lastPage;
+  byId(prefix + "previous").disabled = data.page === 1;
+  byId(prefix + "next").disabled = data.page === lastPage;
+}
+
+function mountSymbolStats(container, onSort) {
+  const content = byId("symbol-stats-table").content.cloneNode(true);
+  const note = content.querySelector(".symbol-stats-note");
+  note.id = container.id + "-note";
+  content.querySelector("table").setAttribute("aria-describedby", note.id);
+  const scrollRegion = content.querySelector(".symbol-stats-table");
+  if (!onSort) {
+    content.querySelector("th").textContent = "方向";
+    scrollRegion.setAttribute("aria-label", "多空止盈与止损");
+  }
+  for (const button of content.querySelectorAll("[data-sort]")) {
+    if (!onSort) {
+      button.replaceWith(button.textContent);
+      continue;
+    }
+    button.addEventListener("click", () => {
+      scrollRegion.scrollTop = 0;
+      onSort(button.dataset.sort);
+    });
+  }
+  container.append(content);
+}
+
+function nextStatsSort(current, field) {
+  return {
+    sort_by: field,
+    sort_order: current.sort_by === field && current.sort_order === "desc" ? "asc" : "desc",
+  };
+}
+
+function renderSymbolStats(container, stats, sort) {
+  for (const button of container.querySelectorAll("[data-sort]")) {
+    const header = button.closest("th");
+    if (button.dataset.sort === sort.sort_by) {
+      header.setAttribute("aria-sort", sort.sort_order === "asc" ? "ascending" : "descending");
+    } else {
+      header.removeAttribute("aria-sort");
+    }
+  }
+  renderRateRows(container, stats, (item) => {
+    const button = node("button", item.gp_name, "detail-link symbol-history-link");
+    button.type = "button";
+    button.setAttribute("aria-label", "查看 " + item.gp_name + " 历史策略");
+    button.addEventListener("click", () => showSymbolHistory(item.gp_name));
+    return button;
+  });
+}
+
+function renderRateRows(container, stats, label) {
+  container.hidden = stats.length === 0;
+  container.querySelector("tbody").replaceChildren(...stats.map((item) => {
+    const row = node("tr");
+    const name = node("th");
+    name.scope = "row";
+    name.append(label(item));
+    row.append(name,
+      rateCell(item.tp1_hits, item.tp1_count),
+      rateCell(item.tp2_hits, item.tp2_count),
+      rateCell(item.tp3_hits, item.tp3_count),
+      rateCell(item.stop_loss_hits, item.signal_count));
+    return row;
+  }));
+}
+
+function rateCell(hits, total) {
+  const cell = node("td", total ? percent(hits / total) : "—", "numeric");
+  if (total) cell.append(node("span", number.format(hits) + " / " + number.format(total), "rate-count"));
+  return cell;
+}
+
+function showSymbolHistory(symbol) {
+  historySymbol = symbol;
+  byId("history-title").textContent = symbol + " 历史策略";
+  byId("history-signals-table").hidden = true;
+  byId("history-pagination").hidden = true;
+  historyDirectionStats.hidden = true;
+  historyDialog.showModal();
+  historyDialog.scrollTop = 0;
+  loadSymbolHistory();
+}
+
+async function loadSymbolHistory(page = 1) {
+  historyController?.abort();
+  const request = new AbortController();
+  historyController = request;
+  const params = new URLSearchParams({
+    symbol: historySymbol, symbol_exact: "1", all_dates: "1", page, page_size: activeQuery.page_size,
+  });
+  if (selectedBacktest) params.set("backtest_run_id", selectedBacktest.id);
+  const historyTable = byId("history-signals-table");
+  const status = byId("history-table-status");
+  historyTable.setAttribute("aria-busy", "true");
+  byId("history-previous").disabled = true;
+  byId("history-next").disabled = true;
+  if (historyTable.hidden) setTableStatus(status, "正在读取历史策略…");
+
+  try {
+    const data = await fetchJSON("/api/gp-data?" + params, { signal: request.signal });
+    if (request.signal.aborted) return;
+    historyPage = data.page;
+    renderSignalResults(data, "history-");
+    const { long, short, unknown_count } = data.direction_stats;
+    renderRateRows(historyDirectionStats, [
+      { ...long, label: "多单", side: "long" },
+      { ...short, label: "空单", side: "short" },
+    ], (item) => node("span", item.label, item.side));
+    const unknown = byId("history-unknown-direction");
+    unknown.hidden = unknown_count === 0;
+    unknown.textContent = "另有 " + number.format(unknown_count) + " 笔未取消策略的方向无法识别。";
+  } catch (error) {
+    if (request.signal.aborted) return;
+    historyTable.hidden = true;
+    byId("history-pagination").hidden = true;
+    historyDirectionStats.hidden = true;
+    setTableStatus(status, error.message, true);
+  } finally {
+    if (!request.signal.aborted) historyTable.setAttribute("aria-busy", "false");
+  }
 }
 
 function messageText(raw) {
@@ -247,7 +459,7 @@ function labeledCell(label, value, className = "numeric") {
   return cell;
 }
 
-function renderRow(item) {
+function renderRow(item, showBacktest) {
   const row = node("tr");
   row.setAttribute("role", "row");
   const time = (item.datetime || "").split(/[T ]/)[1];
@@ -267,7 +479,8 @@ function renderRow(item) {
       cell.classList.add("hit");
       const icon = node("span", "✓", "hit-icon");
       icon.setAttribute("aria-hidden", "true");
-      cell.append(icon, node("span", " 已触达", "sr-only"));
+      cell.title = "群报触达 TP" + index;
+      cell.append(icon, node("span", " 群报已触达", "sr-only"));
     }
     row.append(cell);
   }
@@ -275,9 +488,8 @@ function renderRow(item) {
   row.append(
     labeledCell("序列评分", score.format(item.xuliezhuangtai_score)),
     labeledCell("技术评分", score.format(item.jishupingji_score)),
-    labeledCell("录入 AI 分", item.ai_score),
   );
-  if (selectedBacktest) row.append(backtestScoreCell(item.backtest));
+  if (showBacktest) row.append(backtestScoreCell(item.backtest));
 
   const result = labeledCell("结果", "", "result-cell");
   const chips = node("div", "", "chips");
@@ -289,7 +501,7 @@ function renderRow(item) {
   } else if (hitBreakeven) {
     chips.append(node("span", "止盈后保本退出", "chip profit"));
   } else if (item.is_fail === 1 && !item.backtest) chips.append(node("span", "已记录止损", "chip loss"));
-  if (item.backtest?.status === "settled" && hitTarget && !item.backtest.stop_hit && !hitBreakeven) {
+  if (hitTarget && !item.backtest.stop_hit && !hitBreakeven) {
     chips.append(node("span", "回测触达止盈", "chip profit"));
   }
   if (item.backtest && item.backtest.status !== "settled") {
@@ -311,18 +523,23 @@ function renderRow(item) {
 }
 
 function backtestScoreCell(backtest) {
-  const cell = labeledCell("模型净赚概率", "", "numeric backtest-score-cell");
+  const cell = labeledCell("成交后净赚概率", "", "numeric backtest-score-cell");
   for (const [key, name] of Object.entries(modelNames)) {
     const test = backtest?.scores?.[key];
     const reference = backtest?.reference_scores?.[key];
     if (Number.isFinite(test)) cell.append(node("span", name + " " + percent(test), "model-score"));
     else if (Number.isFinite(reference)) {
-      cell.append(node("span", name + " " + percent(reference) + "（参考）", "model-score muted-score"));
+      const label = node("span", name + " " + percent(reference) + "（参考）", "model-score muted-score");
+      label.title = "按该单模拟成交后估计净赚概率。此分数不计入独立测试。";
+      cell.append(label);
     }
   }
   if (!cell.querySelector(".model-score")) {
-    const reason = !backtest ? "未纳入批次" : backtest.status === "invalid_market" ? "无可用合约" : "缺少评分特征";
-    cell.append(node("span", reason, "muted-score"));
+    const reason = !backtest ? "未纳入所选批次" : backtest.status === "invalid_market" ? "币安无可用合约"
+      : backtest.status === "invalid_signal" ? "策略数据无效" : "缺少行情特征";
+    const label = node("span", reason, "muted-score");
+    if (!backtest) label.title = "检查批次的日期范围。训练开始后导入的策略会在下一次训练时纳入。";
+    cell.append(label);
   }
   return cell;
 }
@@ -355,8 +572,13 @@ function showDetails(item) {
     for (const [key, name] of Object.entries(modelNames)) {
       const test = result.scores?.[key];
       const reference = result.reference_scores?.[key];
-      if (Number.isFinite(test)) entries.push([name + "测试净赚概率", percent(test)]);
-      else if (Number.isFinite(reference)) entries.push([name + "历史参考分", percent(reference)]);
+      if (Number.isFinite(test)) {
+        const cutoffs = selectedBacktest?.report?.variants?.[key]?.high_only_cutoffs;
+        const cutoff = cutoffs?.[result.strategy_type || "unknown"];
+        const filter = Number.isFinite(cutoff) ? " · 高分门槛 " + percent(cutoff)
+          : cutoffs ? " · 该策略未启用筛选" : "";
+        entries.push([name + "测试净赚概率", percent(test) + filter]);
+      } else if (Number.isFinite(reference)) entries.push([name + "成交后净赚概率（参考）", percent(reference)]);
     }
     if (result.original_signal_ms) entries.push(["原发单时间", formatTime(result.original_signal_ms)]);
     if (result.available_ms > result.original_signal_ms) {
@@ -385,6 +607,11 @@ function showDetails(item) {
   byId("detail-dialog").showModal();
 }
 
+function applyFilter() {
+  activeQuery = { ...scopeQuery(filter), page_size: pageSize.valueAsNumber };
+  load();
+}
+
 byId("backtest-run").addEventListener("change", (event) => {
   const run = backtests.find((item) => item.id === event.target.value);
   if (run) {
@@ -395,32 +622,28 @@ byId("backtest-run").addEventListener("change", (event) => {
 byId("view-test-signals").addEventListener("click", () => {
   if (!pageSize.reportValidity() || !selectedBacktest) return;
   filter.elements.mode.value = "range";
-  syncDateMode();
-  startDate.value = selectedBacktest.report.test_start.slice(0, 10);
-  endDate.value = selectedBacktest.settings.end_date;
-  activeQuery = { start_date: startDate.value, end_date: endDate.value, page_size: pageSize.valueAsNumber };
-  load();
+  syncDateMode(filter);
+  filter.elements.start_date.value = selectedBacktest.report.test_start.slice(0, 10);
+  filter.elements.end_date.value = selectedBacktest.settings.end_date;
+  applyFilter();
   filter.scrollIntoView({ block: "start" });
 });
 
-filter.addEventListener("change", (event) => {
-  if (event.target.name === "mode") syncDateMode();
-});
 filter.addEventListener("submit", (event) => {
   event.preventDefault();
-  const dates = filter.elements.mode.value === "range"
-    ? { start_date: startDate.value, end_date: endDate.value }
-    : { date: singleDay.value };
-  activeQuery = { ...dates, page_size: pageSize.valueAsNumber };
-  load();
+  applyFilter();
+});
+statsFilter.addEventListener("submit", (event) => {
+  event.preventDefault();
+  activeStatsQuery = scopeQuery(statsFilter);
+  loadStatistics();
 });
 byId("today").addEventListener("click", () => {
   if (!pageSize.reportValidity()) return;
   filter.elements.mode.value = "day";
-  syncDateMode();
-  singleDay.value = "";
-  activeQuery = { page_size: pageSize.valueAsNumber };
-  load();
+  syncDateMode(filter);
+  filter.elements.date.value = "";
+  applyFilter();
 });
 function changePage(step) {
   load(activePage + step);
@@ -428,6 +651,15 @@ function changePage(step) {
 }
 byId("previous").addEventListener("click", () => changePage(-1));
 byId("next").addEventListener("click", () => changePage(1));
+for (const [id, step] of [["history-previous", -1], ["history-next", 1]]) {
+  byId(id).addEventListener("click", () => {
+    historyDialog.scrollTop = 0;
+    loadSymbolHistory(historyPage + step);
+  });
+}
+historyDialog.addEventListener("close", () => {
+  if (!historyDialog.open) historyController?.abort();
+});
 
 byId("open-import").addEventListener("click", () => {
   importForm.reset();
@@ -480,6 +712,7 @@ importForm.addEventListener("submit", async (event) => {
     }));
     importResult.hidden = false;
     load();
+    if (!statsBoard.hidden) loadStatistics();
   } catch (error) {
     showImportMessage(error.message, true);
   } finally {
@@ -487,4 +720,56 @@ importForm.addEventListener("submit", async (event) => {
   }
 });
 
+const boardTabs = byId("board-tabs");
+const tabs = [...boardTabs.querySelectorAll('[role="tab"]')];
+const mobileTabs = matchMedia("(max-width: 760px)");
+
+function updateTabOrientation() {
+  boardTabs.setAttribute("aria-orientation", mobileTabs.matches ? "horizontal" : "vertical");
+}
+
+for (const tab of tabs) {
+  tab.addEventListener("click", () => {
+    if (tab.getAttribute("aria-selected") === "true") return;
+    for (const item of tabs) {
+      const selected = item === tab;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      byId(item.getAttribute("aria-controls")).hidden = !selected;
+    }
+    if (!statsBoard.hidden) loadStatistics();
+  });
+}
+
+boardTabs.addEventListener("keydown", (event) => {
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  const previous = mobileTabs.matches ? "ArrowLeft" : "ArrowUp";
+  const next = mobileTabs.matches ? "ArrowRight" : "ArrowDown";
+  let target;
+  switch (event.key) {
+    case previous: target = tabs[(index + tabs.length - 1) % tabs.length]; break;
+    case next: target = tabs[(index + 1) % tabs.length]; break;
+    case "Home": target = tabs[0]; break;
+    case "End": target = tabs.at(-1); break;
+    default: return;
+  }
+  event.preventDefault();
+  target.focus();
+  target.click();
+});
+
+mobileTabs.addEventListener("change", updateTabOrientation);
+updateTabOrientation();
+mountScopeFields(filter, "day");
+mountScopeFields(statsFilter, "all", "stats-");
+mountSymbolStats(listStats, (field) => {
+  listStatsSort = nextStatsSort(listStatsSort, field);
+  load(activePage);
+});
+mountSymbolStats(boardStats, (field) => {
+  boardStatsSort = nextStatsSort(boardStatsSort, field);
+  loadStatistics();
+});
+mountSymbolStats(historyDirectionStats);
 loadBacktests().then(() => load());

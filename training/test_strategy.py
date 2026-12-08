@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 from .channel import parse_channel
 from .market import ApiError, DAY, HOUR, MINUTE, Market
-from .model import split_rows, train_models
-from .strategy import CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal, closed_candles, hourly_feature_start, positioning_features, replay, signal_sequence
+from .model import fit, predict_rows, select_high_score_cutoffs, split_rows, train_models
+from .strategy import (CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal,
+                       closed_candles, features, hourly_feature_start, positioning_features, replay, signal_sequence)
 
 
 class MarketFixture:
@@ -49,6 +50,21 @@ class StrategyTest(unittest.TestCase):
 
     def test_hourly_feature_start_includes_oldest_bar_for_non_hourly_signal(self):
         self.assertEqual(hourly_feature_start(30 * HOUR + MINUTE), 5 * HOUR)
+
+    def test_equity_contract_uses_its_own_closed_candles(self):
+        signal = replace(self.signal, symbol="NVDAUSDT", available_ms=30 * HOUR + MINUTE)
+        regular = (100, 101, 99, 100, 10)
+        bars = dict.fromkeys(range(5 * HOUR, 30 * HOUR, HOUR), regular)
+        bars.update(dict.fromkeys(range(30 * HOUR - 65 * MINUTE, 30 * HOUR, 5 * MINUTE), regular))
+        bars[5 * HOUR] = (80, 80, 80, 80, 10)
+        bars[29 * HOUR] = (120, 120, 120, 120, 10)
+        bars[30 * HOUR] = (500, 500, 500, 500, 10)
+
+        vector = features(signal, MarketFixture(bars))
+        self.assertAlmostEqual(vector["return_4h"], .20)
+        self.assertAlmostEqual(vector["return_24h"], .50)
+        self.assertNotIn("btc_return_4h", vector)
+        self.assertNotIn("btc_return_24h", vector)
 
     def test_partial_profit_followed_by_stop(self):
         market = MarketFixture({
@@ -220,6 +236,44 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(len(separated["train"]), 2)
         self.assertEqual(report["eligible_counts"]["purged"], 1)
         self.assertEqual(rows[2]["detail"]["split"], "purged")
+
+    def test_high_score_filter_requires_profit_in_both_calibration_periods(self):
+        start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
+        rows, scores = [], []
+        for day in range(4):
+            for kind, probability, net in (("trend", .7, .02), ("range", .9, -.01 if day < 2 else .04)):
+                for index in range(15):
+                    stamp = start + day * DAY + index * MINUTE
+                    rows.append({"signal_ms": stamp, "net_return": net, "detail": {
+                        "outcome_known_ms": stamp, "strategy_type": kind, "stop_hit": net < 0,
+                    }})
+                    scores.append(probability)
+        self.assertEqual(select_high_score_cutoffs(rows, scores, .5), {"trend": .7})
+        self.assertEqual(select_high_score_cutoffs(rows, scores, .25), {})
+
+    def test_negative_calibration_slope_does_not_reverse_base_model(self):
+        train, calibration = [], []
+        stamp = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
+        for score in (0, 1):
+            for _ in range(40):
+                detail = {"features": {"raw": score}, "strategy_type": "trend", "outcome_known_ms": stamp}
+                train.append({"net_return": 1 if score else -1, "detail": detail})
+                calibration.append({"signal_ms": stamp, "net_return": -1 if score else 1, "detail": detail})
+        bundle = fit(train, calibration, ("raw",))
+        self.assertFalse(bundle["use_model_score"])
+        self.assertAlmostEqual(*predict_rows(bundle, [train[0], train[-1]]))
+
+    def test_probability_blends_calibration_with_training_strategy_rate(self):
+        stamp = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
+        detail = {"features": {"raw": 1}, "strategy_type": "range", "outcome_known_ms": stamp}
+        train = [{"net_return": 1 if index < 20 else -1, "detail": detail} for index in range(80)]
+        calibration = [{"signal_ms": stamp, "net_return": 1 if index < 30 else -1, "detail": detail}
+                       for index in range(40)]
+        bundle = fit(train, calibration, ("raw",))
+        unblended = dict(bundle)
+        del unblended["training_win_rates"]
+        raw = predict_rows(unblended, train[:1])[0]
+        self.assertAlmostEqual(predict_rows(bundle, train[:1])[0], (raw + .25) / 2)
 
     def test_reference_scores_do_not_enter_independent_test_metrics(self):
         start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)

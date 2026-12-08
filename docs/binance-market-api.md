@@ -2,7 +2,7 @@
 
 行情服务接入币安 USDⓈ-M Futures REST API。项目对外提供三个只读接口，适合页面、脚本和 AI 调用。服务实时向币安查询，使用现有的 Go 服务端口。启动方式见 [README.md](../README.md)。
 
-机器可读的契约见 [OpenAPI 3.1](../web/api/market/openapi.json)。运行后，调用方可以从同一个服务的 `GET /api/market/openapi.json` 获取契约。示例中的 `127.0.0.1:8080` 可换成运行服务的电脑的局域网地址和端口。
+机器可读的契约见 [OpenAPI 3.1](../web/api/market/openapi.json)。运行后，调用方可以从同一个服务的 `GET /api/market/openapi.json` 获取契约。示例使用默认的本机地址 `127.0.0.1:8080`，如已通过 `HTTP_ADDR` 设置其他端口，请同步修改示例中的端口。
 
 ## 上游对接
 

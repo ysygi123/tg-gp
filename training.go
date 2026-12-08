@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,27 +21,12 @@ const backtestStopHitSQL = `COALESCE(
 )`
 
 func (app *application) registerTrainingRoutes(mux *http.ServeMux) {
-	if app.trainingToken == "" {
-		return
-	}
-	mux.HandleFunc("GET /api/ml/cache/{series}/{symbol}/{start}", app.trainingAuth(app.trainingCache))
-	mux.HandleFunc("PUT /api/ml/cache/{series}/{symbol}/{start}", app.trainingAuth(app.trainingCache))
-	mux.HandleFunc("PUT /api/ml/runs/{run}", app.trainingAuth(app.saveTrainingRun))
-	mux.HandleFunc("GET /api/ml/runs/{run}", app.trainingAuth(app.getTrainingRun))
-	mux.HandleFunc("PUT /api/ml/runs/{run}/stops", app.trainingAuth(app.syncTrainingStops))
-	mux.HandleFunc("GET /api/ml/runs/{run}/models/{variant}", app.trainingAuth(app.getTrainingModel))
-}
-
-func (app *application) trainingAuth(next http.HandlerFunc) http.HandlerFunc {
-	expected := sha256.Sum256([]byte("Bearer " + app.trainingToken))
-	return func(w http.ResponseWriter, r *http.Request) {
-		presented := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-		if subtle.ConstantTimeCompare(presented[:], expected[:]) != 1 {
-			writeError(w, http.StatusUnauthorized, "训练接口需要有效的 Bearer token")
-			return
-		}
-		next(w, r)
-	}
+	mux.HandleFunc("GET /api/ml/cache/{series}/{symbol}/{start}", app.trainingCache)
+	mux.HandleFunc("PUT /api/ml/cache/{series}/{symbol}/{start}", app.trainingCache)
+	mux.HandleFunc("PUT /api/ml/runs/{run}", app.saveTrainingRun)
+	mux.HandleFunc("GET /api/ml/runs/{run}", app.getTrainingRun)
+	mux.HandleFunc("PUT /api/ml/runs/{run}/stops", app.syncTrainingStops)
+	mux.HandleFunc("GET /api/ml/runs/{run}/models/{variant}", app.getTrainingModel)
 }
 
 func (app *application) trainingCache(w http.ResponseWriter, r *http.Request) {

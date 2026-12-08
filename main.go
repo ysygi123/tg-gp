@@ -22,10 +22,9 @@ var webFiles embed.FS
 const exportChannelID = 2888987782
 
 type application struct {
-	db            *sql.DB
-	location      *time.Location
-	market        marketClient
-	trainingToken string
+	db       *sql.DB
+	location *time.Location
+	market   marketClient
 }
 
 func main() {
@@ -68,10 +67,9 @@ func run() error {
 
 	app := &application{
 		db: db, location: location, market: newMarketClient(os.Getenv("BINANCE_API_KEY")),
-		trainingToken: os.Getenv("TRAINING_API_TOKEN"),
 	}
 	server := &http.Server{
-		Addr:              env("HTTP_ADDR", "0.0.0.0:8080"),
+		Addr:              env("HTTP_ADDR", "127.0.0.1:8080"),
 		Handler:           app.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       2 * time.Minute,
@@ -90,6 +88,7 @@ func (app *application) routes() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/gp-data", app.listSignals)
+	mux.HandleFunc("GET /api/gp-data/symbol-stats", app.listSymbolStats)
 	mux.HandleFunc("POST /api/gp-data/ai-score", app.updateAIScore)
 	mux.HandleFunc("GET /api/backtests", app.listBacktests)
 	mux.HandleFunc("POST /api/import", app.importExport)

@@ -1,6 +1,6 @@
 # GP 策略台项目导航
 
-Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读取群单及市场数据，离线训练 Gradient Boosting 并保存回测批次。
+Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读取群单及市场数据，离线训练模型并保存回测批次。
 
 | 任务 | 从哪里开始 |
 | --- | --- |
@@ -9,7 +9,7 @@ Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读
 | 导入 Telegram 和更新群内结果 | `telegram.go` 和 `import.go` |
 | 写策略 AI 评分 | `score.go`，对应 `gp_data.ai_score` |
 | 币安行情和错误映射 | `market.go` 及 [行情接口说明](binance-market-api.md) |
-| 保存训练产物和读取模型文件 | `training.go`，训练端使用 `TRAINING_API_TOKEN` |
+| 保存训练产物和读取模型文件 | `training.go`，由本机 Go 服务提供 `/api/ml/` 接口 |
 | 训练、行情回放和预测 | `training/__main__.py`、`training/market.py`、`training/strategy.py`、`training/model.py` |
 | 群单格式与策略特征 | `training/channel.py`，历史格式和回测口径见 [训练说明](strategy-training.md#回放和训练口径) |
 | 页面和回测汇总 | `web/index.html`、`web/app.js`、`web/styles.css`、`backtest_view.go` |
@@ -18,7 +18,7 @@ Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读
 
 策略记录使用数据库主键 `gp_data.id`。Telegram 消息 ID 使用 `messsage_id`，用于同频道导入去重。逐单回测通过 `ml_backtest_signals.(run_id, signal_id)` 关联到对应的批次和策略。MySQL 表由 `migrations/003_strategy_training.sql` 创建，模型文件、汇总和逐单数据随批次同事务提交。
 
-页面的「录入 AI 分」读取 `gp_data.ai_score`，写入入口为 `POST /api/gp-data/ai-score`。页面的「模型净赚概率」读取所选批次的 `detail.scores` 和 `detail.reference_scores`。其中 `klines` 是 K 线模型，`positioning` 加入大户账户数及持仓量指标，`channel` 加入可在训练期获得的群单特征。评分是模拟整单扣成本后净赚的估计概率，值域为 0 到 1。重复信号有完整特征时可以显示参考分，回放中仍保留其重复状态。
+页面的「单独录入分」读取 `gp_data.ai_score`，写入入口为 `POST /api/gp-data/ai-score`。页面的「成交后净赚概率」读取所选批次的 `detail.scores` 和 `detail.reference_scores`。其中 `klines` 是 K 线模型，`positioning` 加入大户账户数及持仓量指标，`channel` 加入可在训练期获得的群单特征。评分是在模拟成交的前提下，估计整单扣成本后净赚的概率，值域为 0 到 1。重复信号有完整特征时可以显示参考分，回放中仍保留其重复状态。
 
 ## 回测展示接口
 
@@ -29,7 +29,9 @@ Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读
 
 逐单 `backtest` 包含 `status`、`stop_hit`、`net_return`、`scores`、`reference_scores`、`split`、`strategy_type`、`channel_format`、`first_signal_id`、`direction_conflict`。时间线来自 `original_signal_ms`、`available_ms`、`entry_ms`、`outcome_known_ms` 和 `exits`。时间戳单位为毫秒，页面显示北京时间。缺失值为 `null`。已结算单的 `stop_hit` 为布尔值。原始止损事件 `stop` 记为 `true`，TP1 后移到入场价的保本退出事件为 `breakeven`。旧批次从 `detail.exits` 恢复该值。收益率以小数表示，例如 `0.02` 显示为 2%。`stop_loss` 来自累计的 `gp_data.is_fail`；选中批次时，页面读取 `backtest_stop_loss`，只统计该批次的原始止损。页面优先使用模型共享的 `matched_test` 测试样本，没有共用集时使用 `test` 指标。最大回撤按已实现盈亏计算。
 
-页面读取的摘要接口与 [训练接口](strategy-training.md) 独立。启动普通 Go 服务即可浏览批次和评分。训练产物写入、完整训练报告和模型文件由带 Bearer token 的 `/api/ml/` 接口提供。
+页面通过 `/api/backtests` 读取摘要，通过 `/api/gp-data` 读取逐单评分。训练产物写入、完整训练报告和模型文件由同一个本机 Go 服务的 `/api/ml/` 接口提供。 [训练说明](strategy-training.md)
+
+第 10 版起，`/api/backtests` 的每版模型摘要提供 `high_only_cutoffs`，以策略类型为键。交易统计提供 `stop_rate`，按所选已结算单中触发原始止损的比例计算。没有选中交易或旧批次缺少该指标时返回 `null`。
 
 ## 验证
 

@@ -2,16 +2,27 @@ import base64
 import io
 from collections import Counter
 from datetime import datetime, time
+from itertools import product
 
 import joblib
 import numpy as np
+from scipy.special import expit
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import QuantileTransformer
 from threadpoolctl import threadpool_limits
 
 from .channel import CHANNEL_FEATURES
 from .strategy import FEATURES, RATIO_FEATURES, SHANGHAI
+
+
+STRATEGY_TYPES = ("range", "trend", "unknown")
+MIN_CALIBRATION_SAMPLES = 25
+MIN_FILTER_TRADES = 25
+MIN_FILTER_TRADES_PER_PERIOD = 10
 
 
 def matrix(rows, names):
@@ -22,22 +33,102 @@ def wins(rows):
     return [int(row["net_return"] > 0) for row in rows]
 
 
-def predict(bundle, values):
+def strategy_type(row):
+    return row["detail"].get("strategy_type") or "unknown"
+
+
+def calibration_inputs(raw, kinds, use_model_score):
+    groups = np.asarray([[kind == "range", kind == "trend"] for kind in kinds])
+    return np.column_stack((raw, groups)) if use_model_score else groups
+
+
+def model_logits(estimator, values):
+    if isinstance(estimator, Pipeline):
+        # The linear model has one coefficient vector for the binary outcome.
+        transformed = estimator[:-1].transform(values)
+        return (transformed * estimator[-1].coef_[0]).sum(axis=1) + estimator[-1].intercept_[0]
+    return estimator.decision_function(values)
+
+
+def predict(bundle, values, kinds=None):
     with threadpool_limits(limits=1):
-        raw = bundle["estimator"].decision_function(values).reshape(-1, 1)
-        return bundle["calibrator"].predict_proba(raw)[:, 1]
+        calibrator = bundle["calibrator"]
+        if "use_model_score" not in bundle:
+            raw = bundle["estimator"].decision_function(values).reshape(-1, 1)
+            return calibrator.predict_proba(raw)[:, 1]
+        use_model_score = bundle["use_model_score"]
+        raw = model_logits(bundle["estimator"], values) if use_model_score else None
+        inputs = calibration_inputs(raw, kinds, use_model_score)
+        calibrated = expit((inputs * calibrator.coef_[0]).sum(axis=1) + calibrator.intercept_[0])
+        if "training_win_rates" in bundle:
+            rates = bundle["training_win_rates"]
+            prior = np.array([rates.get(kind, rates["all"]) for kind in kinds])
+            calibrated = (calibrated + prior) / 2
+        return calibrated
+
+
+def predict_rows(bundle, rows):
+    return predict(bundle, matrix(rows, bundle["features"]), [strategy_type(row) for row in rows])
+
+
+def calibrate(estimator, rows, names, training_win_rates):
+    raw = model_logits(estimator, matrix(rows, names))
+    kinds = [strategy_type(row) for row in rows]
+    labels = wins(rows)
+    calibrator = LogisticRegression(solver="liblinear", intercept_scaling=10)
+    calibrator.fit(calibration_inputs(raw, kinds, True), labels)
+    use_model_score = bool(calibrator.coef_[0, 0] > 0)
+    if not use_model_score:
+        calibrator.fit(calibration_inputs(raw, kinds, False), labels)
+    return {"estimator": estimator, "calibrator": calibrator, "features": names,
+            "use_model_score": use_model_score, "training_win_rates": training_win_rates}
+
+
+def calibration_periods(rows):
+    dates = sorted({datetime.fromtimestamp(row["signal_ms"] / 1000, SHANGHAI).date() for row in rows})
+    if len(dates) < 2:
+        return [], []
+    midpoint = datetime.combine(dates[len(dates) // 2], time.min, SHANGHAI)
+    midpoint_ms = int(midpoint.timestamp() * 1000)
+    early = [row["signal_ms"] < midpoint_ms and row["detail"]["outcome_known_ms"] < midpoint_ms for row in rows]
+    late = [row["signal_ms"] >= midpoint_ms for row in rows]
+    return early, late
 
 
 def fit(train, validation, names):
+    labels = wins(train)
+    totals = Counter(strategy_type(row) for row in train)
+    positives = Counter(strategy_type(row) for row, label in zip(train, labels) if label)
+    rates = {kind: positives[kind] / count for kind, count in totals.items()}
+    rates["all"] = sum(labels) / len(labels)
     with threadpool_limits(limits=1):
         estimator = HistGradientBoostingClassifier(
             max_iter=100, max_depth=3, max_leaf_nodes=7, min_samples_leaf=15,
             learning_rate=0.06, l2_regularization=1, early_stopping=False, random_state=0,
         )
-        estimator.fit(matrix(train, names), wins(train))
-        raw = estimator.decision_function(matrix(validation, names)).reshape(-1, 1)
-        calibrator = LogisticRegression().fit(raw, wins(validation))
-    return {"estimator": estimator, "calibrator": calibrator, "features": names}
+        values = matrix(train, names)
+        estimator.fit(values, labels)
+        family = "hist_gradient_boosting"
+        early, late = calibration_periods(validation)
+        first = [row for row, include in zip(validation, early) if include]
+        last = [row for row, include in zip(validation, late) if include]
+        comparison = {}
+        if all(len(period) >= MIN_CALIBRATION_SAMPLES and len(set(wins(period))) == 2 for period in (first, last)):
+            linear = make_pipeline(
+                QuantileTransformer(n_quantiles=min(len(train), 100), output_distribution="normal", random_state=0),
+                SimpleImputer(strategy="constant", fill_value=0, keep_empty_features=True),
+                LogisticRegression(solver="liblinear", C=.05),
+            ).fit(values, labels)
+            choices = {family: estimator, "logistic_regression": linear}
+            outcomes = wins(last)
+            for candidate, model in choices.items():
+                early_bundle = calibrate(model, first, names, rates)
+                comparison[candidate] = float(brier_score_loss(outcomes, predict_rows(early_bundle, last)))
+            family = min(comparison, key=comparison.get)
+            estimator = choices[family]
+        bundle = calibrate(estimator, validation, names, rates)
+    bundle.update({"estimator_family": family, "estimator_validation_brier": comparison})
+    return bundle
 
 
 def split_rows(rows):
@@ -73,11 +164,56 @@ def split_rows(rows):
 
 
 def enough(splits):
-    for name, minimum in (("train", 80), ("validation", 25), ("test", 25)):
+    for name, minimum in (("train", 80), ("validation", MIN_CALIBRATION_SAMPLES), ("test", 25)):
         rows = splits[name]
         if len(rows) < minimum or len(set(wins(rows))) < 2:
             return False
     return True
+
+
+def stop_rate(rows):
+    outcomes = [row["detail"].get("stop_hit") for row in rows]
+    if not outcomes or None in outcomes:
+        return None
+    return sum(outcomes) / len(outcomes)
+
+
+def select_high_score_cutoffs(rows, scores, max_coverage):
+    early, late = calibration_periods(rows)
+    baselines = [stop_rate([row for row, include in zip(rows, period) if include]) for period in (early, late)]
+    if None in baselines:
+        return {}
+
+    budget = int(len(rows) * max_coverage)
+    options = [[] for _ in STRATEGY_TYPES]
+    for kind, candidates in zip(STRATEGY_TYPES, options):
+        candidates.append((None, 0, 0.0))
+        group = [(row, float(score), first, last)
+                 for row, score, first, last in zip(rows, scores, early, late) if strategy_type(row) == kind]
+        ranked = sorted((score for _, score, _, _ in group), reverse=True)
+        cutoffs = set()
+        for count in (budget, budget // 2, budget // 4):
+            if min(count, len(group)) < MIN_FILTER_TRADES:
+                continue
+            cutoff = ranked[min(count, len(group)) - 1]
+            selected = [(row, first, last) for row, score, first, last in group if score >= cutoff]
+            if len(selected) > count or cutoff in cutoffs:
+                continue
+            cutoffs.add(cutoff)
+            periods = ([row for row, first, _ in selected if first], [row for row, _, last in selected if last])
+            if all(len(period) >= MIN_FILTER_TRADES_PER_PERIOD and stop_rate(period) <= baseline
+                   and sum(row["net_return"] for row in period) > 0 for period, baseline in zip(periods, baselines)):
+                pnl = sum(row["net_return"] for period in periods for row in period)
+                candidates.append((cutoff, len(selected), pnl))
+
+    best = max((combination for combination in product(*options)
+                if sum(count for _, count, _ in combination) <= budget),
+               key=lambda combination: sum(pnl for _, _, pnl in combination))
+    return {kind: cutoff for kind, (cutoff, _, _) in zip(STRATEGY_TYPES, best) if cutoff is not None}
+
+
+def passes_high_score(probability, cutoff):
+    return cutoff is not None and probability >= cutoff
 
 
 def strategy_stats(rows, sizes):
@@ -97,24 +233,28 @@ def strategy_stats(rows, sizes):
         "trades": count, "coverage": count / len(rows) if rows else None,
         "wins": sum(row["net_return"] > 0 for row, _ in trades),
         "win_rate": sum(row["net_return"] > 0 for row, _ in trades) / count if count else None,
+        "stop_rate": stop_rate([row for row, _ in trades]),
         "total_notional_u": sum(size for _, size in trades), "net_pnl_u": equity,
         "average_net_pnl_u": equity / count if count else None, "realized_max_drawdown_u": drawdown,
     }
 
 
-def evaluate(rows, scores, cutoff, threshold, high, low):
+def evaluate(rows, scores, cutoffs, threshold, high, low):
     actual = wins(rows)
+    approved = [passes_high_score(probability, cutoffs.get(strategy_type(row)))
+                for row, probability in zip(rows, scores)]
     return {
         "samples": len(rows),
         "brier_loss": float(brier_score_loss(actual, scores)),
         "roc_auc": float(roc_auc_score(actual, scores)) if len(set(actual)) == 2 else None,
         "all_follow": strategy_stats(rows, [high] * len(rows)),
-        "score_sizing": strategy_stats(rows, [high if p >= threshold else low for p in scores]),
-        "high_scores_only": strategy_stats(rows, [high if p >= cutoff else 0 for p in scores]),
+        "score_sizing": strategy_stats(rows, [high if allowed and p >= threshold else low
+                                              for p, allowed in zip(scores, approved)]),
+        "high_scores_only": strategy_stats(rows, [high if allowed else 0 for allowed in approved]),
     }
 
 
-def by_strategy(rows, scores, cutoff, high):
+def by_strategy(rows, scores, cutoffs, high):
     result = {}
     for kind in ("range", "trend"):
         pairs = [(row, probability) for row, probability in zip(rows, scores)
@@ -123,7 +263,8 @@ def by_strategy(rows, scores, cutoff, high):
             records, probabilities = zip(*pairs)
             result[kind] = {
                 "all_follow": strategy_stats(records, [high] * len(records)),
-                "high_scores_only": strategy_stats(records, [high if p >= cutoff else 0 for p in probabilities]),
+                "high_scores_only": strategy_stats(records, [high if passes_high_score(p, cutoffs.get(kind)) else 0
+                                                            for p in probabilities]),
             }
     return result
 
@@ -171,11 +312,11 @@ def train_models(rows, settings):
             report["channel_fields_without_training_samples"] = sorted(set(CHANNEL_FEATURES) - set(observed))
     for variant, names in variants.items():
         bundle = fit(train_data["train"], train_data["validation"], names)
-        cutoff = float(np.quantile(predict(bundle, matrix(train_data["validation"], names)),
-                                   1 - settings["target_coverage"]))
-        bundle["high_only_cutoff"] = cutoff
+        calibration = train_data["validation"]
+        cutoffs = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration), settings["target_coverage"])
+        bundle["high_only_cutoffs"] = cutoffs
         scored = full["test"] if variant == "klines" else train_data["test"]
-        scores = predict(bundle, matrix(scored, names))
+        scores = predict_rows(bundle, scored)
         for row, score in zip(scored, scores):
             row["detail"].setdefault("scores", {})[variant] = float(score)
 
@@ -186,19 +327,22 @@ def train_models(rows, settings):
             and required_features.issubset(row["detail"].get("features") or {})
         ]
         if reference:
-            probabilities = predict(bundle, matrix(reference, names))
+            probabilities = predict_rows(bundle, reference)
             for row, probability in zip(reference, probabilities):
                 row["detail"].setdefault("reference_scores", {})[variant] = float(probability)
         report["reference_score_counts"][variant] = len(reference)
 
-        args = (cutoff, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
-        metrics = {"high_only_cutoff": cutoff, "test": evaluate(scored, scores, *args)}
+        args = (cutoffs, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
+        metrics = {"high_only_cutoffs": cutoffs, "calibration_uses_model_score": bundle["use_model_score"],
+                   "estimator_family": bundle["estimator_family"],
+                   "estimator_validation_brier": bundle["estimator_validation_brier"],
+                   "test": evaluate(scored, scores, *args)}
         if compare_ratios:
             common_scores = [row["detail"]["scores"][variant] for row in matched["test"]]
             metrics["matched_test"] = evaluate(matched["test"], common_scores, *args)
         if settings.get("channel_features"):
             metrics["by_strategy"] = by_strategy(train_data["test"],
-                [row["detail"]["scores"][variant] for row in train_data["test"]], cutoff, settings["high_notional_u"])
+                [row["detail"]["scores"][variant] for row in train_data["test"]], cutoffs, settings["high_notional_u"])
         report["variants"][variant] = metrics
 
         buffer = io.BytesIO()

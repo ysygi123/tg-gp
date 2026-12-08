@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,18 +37,49 @@ type signalRow struct {
 	Backtest       json.RawMessage `json:"backtest,omitempty"`
 }
 
+type signalScope struct {
+	Today       string `json:"today"`
+	StartDate   string `json:"start_date"`
+	EndDate     string `json:"end_date"`
+	AllDates    bool   `json:"all_dates,omitempty"`
+	Symbol      string `json:"symbol,omitempty"`
+	SymbolExact bool   `json:"symbol_exact,omitempty"`
+}
+
 type signalPage struct {
-	BacktestRun      string      `json:"backtest_run_id,omitempty"`
-	BacktestStopLoss *int        `json:"backtest_stop_loss,omitempty"`
-	Today            string      `json:"today"`
-	StartDate        string      `json:"start_date"`
-	EndDate          string      `json:"end_date"`
-	Page             int         `json:"page"`
-	PageSize         int         `json:"page_size"`
-	Total            int         `json:"total"`
-	TakeProfit       int         `json:"take_profit"`
-	StopLoss         int         `json:"stop_loss"`
-	Items            []signalRow `json:"items"`
+	signalScope
+	BacktestRun      string          `json:"backtest_run_id,omitempty"`
+	BacktestStopLoss *int            `json:"backtest_stop_loss,omitempty"`
+	Page             int             `json:"page"`
+	PageSize         int             `json:"page_size"`
+	Total            int             `json:"total"`
+	TakeProfit       int             `json:"take_profit"`
+	StopLoss         int             `json:"stop_loss"`
+	SymbolStats      []symbolStats   `json:"symbol_stats,omitempty"`
+	DirectionStats   *directionStats `json:"direction_stats,omitempty"`
+	Items            []signalRow     `json:"items"`
+}
+
+type symbolStats struct {
+	Name string `json:"gp_name"`
+	outcomeCounts
+}
+
+type outcomeCounts struct {
+	SignalCount  int `json:"signal_count"`
+	TP1Count     int `json:"tp1_count"`
+	TP1Hits      int `json:"tp1_hits"`
+	TP2Count     int `json:"tp2_count"`
+	TP2Hits      int `json:"tp2_hits"`
+	TP3Count     int `json:"tp3_count"`
+	TP3Hits      int `json:"tp3_hits"`
+	StopLossHits int `json:"stop_loss_hits"`
+}
+
+type directionStats struct {
+	Long         outcomeCounts `json:"long"`
+	Short        outcomeCounts `json:"short"`
+	UnknownCount int           `json:"unknown_count"`
 }
 
 func dateBounds(query url.Values, today string) (string, string, error) {
@@ -54,6 +87,11 @@ func dateBounds(query url.Values, today string) (string, string, error) {
 	start := query.Get("start_date")
 	end := query.Get("end_date")
 	switch {
+	case query.Get("all_dates") != "":
+		if query.Get("all_dates") != "1" || day != "" || start != "" || end != "" {
+			return "", "", errors.New("查询全部日期请使用 all_dates=1，且不填写日期")
+		}
+		return "", "", nil
 	case day != "" && (start != "" || end != ""):
 		return "", "", errors.New("请选择单日或日期范围")
 	case day != "":
@@ -76,15 +114,84 @@ func dateBounds(query url.Values, today string) (string, string, error) {
 	return start, end, nil
 }
 
+func (app *application) signalScope(query url.Values) (signalScope, error) {
+	today := time.Now().In(app.location).Format(dayFormat)
+	start, end, err := dateBounds(query, today)
+	if err != nil {
+		return signalScope{}, err
+	}
+	symbol := strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(query.Get("symbol"))), ".P")
+	exact := query.Get("symbol_exact")
+	if exact != "" && (exact != "1" || symbol == "") {
+		return signalScope{}, errors.New("精确查询请使用 symbol_exact=1 并填写标的名称")
+	}
+	return signalScope{
+		Today: today, StartDate: start, EndDate: end, AllDates: start == "",
+		Symbol: symbol, SymbolExact: exact == "1",
+	}, nil
+}
+
+func (scope signalScope) sqlFilter() (string, []any) {
+	where := " WHERE 1 = 1"
+	var args []any
+	if !scope.AllDates {
+		where += " AND g.date BETWEEN ? AND ?"
+		args = append(args, scope.StartDate, scope.EndDate)
+	}
+	if scope.SymbolExact {
+		where += " AND UPPER(g.gp_name) IN (?, ?)"
+		args = append(args, scope.Symbol, scope.Symbol+".P")
+	} else if scope.Symbol != "" {
+		where += " AND LOCATE(?, UPPER(g.gp_name)) > 0"
+		args = append(args, scope.Symbol)
+	}
+	return where, args
+}
+
+func symbolStatsOrderBy(query url.Values) (string, error) {
+	direction := query.Get("sort_order")
+	var hits, count string
+	switch query.Get("sort_by") {
+	case "":
+		if direction != "" {
+			return "", errors.New("指定 sort_order 时需要填写 sort_by")
+		}
+		return "g.gp_name", nil
+	case "tp1":
+		hits, count = "tp1_hits", "tp1_count"
+	case "tp2":
+		hits, count = "tp2_hits", "tp2_count"
+	case "tp3":
+		hits, count = "tp3_hits", "tp3_count"
+	case "stop_loss":
+		hits, count = "stop_loss_hits", "signal_count"
+	default:
+		return "", errors.New("sort_by 必须为 tp1、tp2、tp3 或 stop_loss")
+	}
+	switch direction {
+	case "", "desc":
+		direction = "DESC"
+	case "asc":
+		direction = "ASC"
+	default:
+		return "", errors.New("sort_order 必须为 asc 或 desc")
+	}
+	return count + " = 0, CAST(" + hits + " AS DECIMAL(40,20)) / NULLIF(" + count + ", 0) " + direction + ", g.gp_name", nil
+}
+
 func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	today := time.Now().In(app.location).Format(dayFormat)
 	backtestRun := query.Get("backtest_run_id")
 	if backtestRun != "" && !trainingRunID.MatchString(backtestRun) {
 		writeError(w, http.StatusBadRequest, "无效的回测批次 ID")
 		return
 	}
-	start, end, err := dateBounds(query, today)
+	scope, err := app.signalScope(query)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	statsOrder, err := symbolStatsOrderBy(query)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -109,9 +216,9 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := app.querySignals(r, signalPage{
-		Today: today, StartDate: start, EndDate: end, Page: page, PageSize: pageSize,
+		signalScope: scope, Page: page, PageSize: pageSize,
 		BacktestRun: backtestRun, Items: []signalRow{},
-	})
+	}, statsOrder)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -119,7 +226,31 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (app *application) querySignals(r *http.Request, result signalPage) (signalPage, error) {
+func (app *application) listSymbolStats(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	scope, err := app.signalScope(query)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	statsOrder, err := symbolStatsOrderBy(query)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	where, args := scope.sqlFilter()
+	stats, err := querySymbolStats(r.Context(), app.db, where, args, statsOrder)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		signalScope
+		Items []symbolStats `json:"items"`
+	}{scope, stats})
+}
+
+func (app *application) querySignals(r *http.Request, result signalPage, statsOrder string) (signalPage, error) {
 	ctx := r.Context()
 	tx, err := app.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -127,12 +258,13 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 	}
 	defer tx.Rollback()
 
+	where, filterArgs := result.sqlFilter()
+
 	err = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*),
 		       COUNT(CASE WHEN is_tp1 = 1 OR is_tp2 = 1 OR is_tp3 = 1 THEN 1 END),
 		       COUNT(CASE WHEN is_fail = 1 THEN 1 END)
-		FROM gp_data
-		WHERE date BETWEEN ? AND ?`, result.StartDate, result.EndDate).
+		FROM gp_data g`+where, filterArgs...).
 		Scan(&result.Total, &result.TakeProfit, &result.StopLoss)
 	if err != nil {
 		return result, err
@@ -142,13 +274,25 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 		var count int
 		err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM ml_backtest_signals b
-			JOIN gp_data g ON g.id = b.signal_id
-			WHERE b.run_id = ? AND g.date BETWEEN ? AND ? AND b.status = 'settled'
-				AND `+backtestStopHitSQL, result.BacktestRun, result.StartDate, result.EndDate).Scan(&count)
+			JOIN gp_data g ON g.id = b.signal_id AND b.run_id = ?`+where+`
+			AND b.status = 'settled' AND `+backtestStopHitSQL,
+			append([]any{result.BacktestRun}, filterArgs...)...).Scan(&count)
 		if err != nil {
 			return result, err
 		}
 		result.BacktestStopLoss = &count
+	}
+	if result.Symbol != "" {
+		result.SymbolStats, err = querySymbolStats(ctx, tx, where, filterArgs, statsOrder)
+		if err != nil {
+			return result, err
+		}
+	}
+	if result.SymbolExact {
+		result.DirectionStats, err = queryDirectionStats(ctx, tx, where, filterArgs)
+		if err != nil {
+			return result, err
+		}
 	}
 
 	query := `
@@ -183,8 +327,8 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 	} else {
 		query += " FROM gp_data g"
 	}
-	query += " WHERE g.date BETWEEN ? AND ? ORDER BY g.date DESC, g.datetime DESC, g.id DESC"
-	args = append(args, result.StartDate, result.EndDate)
+	query += where + " ORDER BY g.date DESC, g.datetime DESC, g.id DESC"
+	args = append(args, filterArgs...)
 	if result.Page == 0 {
 		result.Page = 1
 		result.PageSize = result.Total
@@ -221,4 +365,86 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 		return result, err
 	}
 	return result, tx.Commit()
+}
+
+type symbolStatsQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+const outcomeFlags = `
+	IF(is_cancle = 0, 1, 0) AS included,
+	IF(is_cancle = 0 AND tp1 <> 0, 1, 0) AS has_tp1,
+	IF(is_cancle = 0 AND tp1 <> 0 AND is_tp1 = 1, 1, 0) AS hit_tp1,
+	IF(is_cancle = 0 AND tp2 <> 0, 1, 0) AS has_tp2,
+	IF(is_cancle = 0 AND tp2 <> 0 AND is_tp2 = 1, 1, 0) AS hit_tp2,
+	IF(is_cancle = 0 AND tp3 <> 0, 1, 0) AS has_tp3,
+	IF(is_cancle = 0 AND tp3 <> 0 AND is_tp3 = 1, 1, 0) AS hit_tp3,
+	IF(is_cancle = 0 AND is_fail = 1, 1, 0) AS hit_stop_loss`
+
+func (counts *outcomeCounts) scanFields() []any {
+	return []any{&counts.SignalCount, &counts.TP1Count, &counts.TP1Hits, &counts.TP2Count, &counts.TP2Hits,
+		&counts.TP3Count, &counts.TP3Hits, &counts.StopLossHits}
+}
+
+func (counts *outcomeCounts) add(item outcomeCounts) {
+	counts.SignalCount += item.SignalCount
+	counts.TP1Count += item.TP1Count
+	counts.TP1Hits += item.TP1Hits
+	counts.TP2Count += item.TP2Count
+	counts.TP2Hits += item.TP2Hits
+	counts.TP3Count += item.TP3Count
+	counts.TP3Hits += item.TP3Hits
+	counts.StopLossHits += item.StopLossHits
+}
+
+func querySymbolStats(ctx context.Context, db symbolStatsQuerier, where string, args []any, orderBy string) ([]symbolStats, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT g.gp_name,
+		       SUM(g.included) AS signal_count,
+		       SUM(g.has_tp1) AS tp1_count, SUM(g.hit_tp1) AS tp1_hits,
+		       SUM(g.has_tp2) AS tp2_count, SUM(g.hit_tp2) AS tp2_hits,
+		       SUM(g.has_tp3) AS tp3_count, SUM(g.hit_tp3) AS tp3_hits,
+		       SUM(g.hit_stop_loss) AS stop_loss_hits
+		FROM (SELECT g.gp_name, `+outcomeFlags+` FROM gp_data g`+where+`) g
+		GROUP BY g.gp_name ORDER BY `+orderBy, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := []symbolStats{}
+	for rows.Next() {
+		var item symbolStats
+		if err := rows.Scan(append([]any{&item.Name}, item.scanFields()...)...); err != nil {
+			return nil, err
+		}
+		stats = append(stats, item)
+	}
+	return stats, rows.Err()
+}
+
+func queryDirectionStats(ctx context.Context, tx *sql.Tx, where string, args []any) (*directionStats, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT g.messages, `+outcomeFlags+` FROM gp_data g`+where+` AND g.is_cancle = 0`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := &directionStats{}
+	for rows.Next() {
+		var raw []byte
+		var item outcomeCounts
+		if err := rows.Scan(append([]any{&raw}, item.scanFields()...)...); err != nil {
+			return nil, err
+		}
+		switch telegramDirection(raw) {
+		case "long":
+			stats.Long.add(item)
+		case "short":
+			stats.Short.add(item)
+		default:
+			stats.UnknownCount++
+		}
+	}
+	return stats, rows.Err()
 }

@@ -15,8 +15,9 @@ HOURLY_BARS = 25
 FEATURES = (
     "long", "stop_distance", "tp1_distance", "target_count", "sequence_score", "technical_score",
     "return_15m", "return_30m", "return_60m", "volatility_60m", "relative_quote_volume",
-    "return_4h", "return_24h", "btc_return_4h", "btc_return_24h", "entry_vs_last_close",
+    "return_4h", "return_24h", "entry_vs_last_close",
 )
+LEGACY_BTC_FEATURES = ("btc_return_4h", "btc_return_24h")
 RATIO_FEATURES = (
     "account_ratio", "position_ratio", "account_change_15m", "position_change_15m",
     "account_change_1h", "position_change_1h",
@@ -106,7 +107,7 @@ def hourly_feature_start(time_ms):
     return floor(time_ms, HOUR) - HOURLY_BARS * HOUR
 
 
-def features(signal, market, btc_hourly):
+def features(signal, market):
     time_ms = signal.available_ms
     hourly_start = hourly_feature_start(time_ms)
     if any(hourly_start < event.resumes_ms and event.starts_ms <= time_ms
@@ -114,11 +115,8 @@ def features(signal, market, btc_hourly):
         return None
     fast = closed_candles(market, "5m", 5 * MINUTE, 13, time_ms)
     slow = closed_candles(market, "1h", HOUR, HOURLY_BARS, time_ms)
-    btc_end = floor(time_ms, HOUR)
-    hours = range(hourly_start, btc_end, HOUR)
-    if fast is None or slow is None or not all(timestamp in btc_hourly for timestamp in hours):
+    if fast is None or slow is None:
         return None
-    btc = [btc_hourly[timestamp][3] for timestamp in hours]
     fast_close = [bar[3] for bar in fast]
     slow_close = [bar[3] for bar in slow]
     ratios = [math.log(b / a) for a, b in zip(fast_close, fast_close[1:])]
@@ -131,8 +129,16 @@ def features(signal, market, btc_hourly):
         fast_close[-1] / fast_close[0] - 1, pstdev(ratios),
         fmean(bar[4] for bar in fast[-3:]) / average_volume if average_volume else 0.0,
         slow_close[-1] / slow_close[-5] - 1, slow_close[-1] / slow_close[0] - 1,
-        btc[-1] / btc[-5] - 1, btc[-1] / btc[0] - 1, signal.entry / fast_close[-1] - 1,
+        signal.entry / fast_close[-1] - 1,
     )))
+
+
+def legacy_btc_features(market, time_ms):
+    hourly = closed_candles(market, "1h", HOUR, HOURLY_BARS, time_ms)
+    if hourly is None:
+        return None
+    last = hourly[-1][3]
+    return dict(zip(LEGACY_BTC_FEATURES, (last / hourly[-5][3] - 1, last / hourly[0][3] - 1)))
 
 
 def positioning_features(market, time_ms):

@@ -79,23 +79,22 @@ def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
 
 
 class Client:
-    def __init__(self, base_url, token, kline_weight_per_second):
+    def __init__(self, base_url, kline_weight_per_second):
         self.base_url = base_url.rstrip("/")
-        self.headers = {"Authorization": f"Bearer {token}"}
         self.weight_per_second = kline_weight_per_second
         self.slot_lock = threading.Lock()
         self.next_slot = 0.0
 
     def json(self, path, query=None):
         suffix = "?" + urlencode(query) if query else ""
-        return json.loads(request(self.base_url + path + suffix, headers=self.headers))
+        return json.loads(request(self.base_url + path + suffix))
 
     def put(self, path, payload, content_type):
         return request(self.base_url + path, data=payload, method="PUT",
-                       headers={**self.headers, "Content-Type": content_type})
+                       headers={"Content-Type": content_type})
 
     def get_blob(self, path):
-        return request(self.base_url + path, headers=self.headers)
+        return request(self.base_url + path)
 
     def limit_klines(self, count):
         weight = 1 if count < 100 else 2
