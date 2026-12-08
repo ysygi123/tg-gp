@@ -33,6 +33,8 @@ Go 服务连接 MySQL，同时提供 JSON API 和内嵌网页。Python 工具读
 
 第 10 版起，`/api/backtests` 的每版模型摘要提供 `high_only_cutoffs`，以策略类型为键。交易统计提供 `stop_rate`，按所选已结算单中触发原始止损的比例计算。没有选中交易或旧批次缺少该指标时返回 `null`。
 
+新批次的 `all_follow`、`score_sizing` 和 `high_scores_only` 提供 `take_profit_levels`。各档的 `count` 为配置了该价位的已结算模拟成交数，`hits` 为回放触达数，`rate` 为两者之比。没有配置样本时 `rate` 为 `null`。
+
 ## 验证
 
 在项目根目录运行以下检查。

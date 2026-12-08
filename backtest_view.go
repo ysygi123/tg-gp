@@ -36,10 +36,18 @@ type backtestReport struct {
 }
 
 type backtestModelMetrics struct {
-	Test            backtestMetrics                    `json:"test"`
-	MatchedTest     *backtestMetrics                   `json:"matched_test,omitempty"`
-	ByStrategy      map[string]backtestStrategyMetrics `json:"by_strategy,omitempty"`
-	HighOnlyCutoffs *map[string]float64                `json:"high_only_cutoffs,omitempty"`
+	Test               backtestMetrics                     `json:"test"`
+	MatchedTest        *backtestMetrics                    `json:"matched_test,omitempty"`
+	ByStrategy         map[string]backtestStrategyMetrics  `json:"by_strategy,omitempty"`
+	HighOnlyCutoffs    *map[string]float64                 `json:"high_only_cutoffs,omitempty"`
+	HighOnlyValidation map[string]backtestCutoffValidation `json:"high_only_validation,omitempty"`
+}
+
+type backtestCutoffValidation struct {
+	TestedCutoffs        int `json:"tested_cutoffs"`
+	EnoughSamplesCutoffs int `json:"enough_samples_cutoffs"`
+	ProfitableCutoffs    int `json:"profitable_cutoffs"`
+	QualifiedCutoffs     int `json:"qualified_cutoffs"`
 }
 
 type backtestStrategyMetrics struct {
@@ -55,11 +63,18 @@ type backtestMetrics struct {
 }
 
 type backtestTradeStats struct {
-	Trades      int      `json:"trades"`
-	WinRate     *float64 `json:"win_rate"`
-	StopRate    *float64 `json:"stop_rate"`
-	NetPnL      float64  `json:"net_pnl_u"`
-	MaxDrawdown float64  `json:"realized_max_drawdown_u"`
+	Trades           int                                `json:"trades"`
+	WinRate          *float64                           `json:"win_rate"`
+	StopRate         *float64                           `json:"stop_rate"`
+	NetPnL           float64                            `json:"net_pnl_u"`
+	MaxDrawdown      float64                            `json:"realized_max_drawdown_u"`
+	TakeProfitLevels map[string]backtestTakeProfitStats `json:"take_profit_levels,omitempty"`
+}
+
+type backtestTakeProfitStats struct {
+	Count int      `json:"count"`
+	Hits  int      `json:"hits"`
+	Rate  *float64 `json:"rate"`
 }
 
 func (app *application) listBacktests(w http.ResponseWriter, r *http.Request) {

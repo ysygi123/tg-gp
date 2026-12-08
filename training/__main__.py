@@ -16,18 +16,22 @@ import sklearn
 
 from .market import Client, Market
 from .model import passes_high_score, predict, train_models
-from .strategy import (LEGACY_BTC_FEATURES, RATIO_FEATURES, ReplayRules, SHANGHAI, Signal, features,
+from .strategy import (LEGACY_BTC_FEATURES, RATIO_FEATURES, SYMBOL, ReplayRules, SHANGHAI, Signal, features,
                        legacy_btc_features, positioning_features, replay, signal_sequence)
 
 
-def read_signals(client, start, end):
-    result = client.json("/api/gp-data", {"start_date": start, "end_date": end})
+def read_signal_page(client, params):
+    result = client.json("/api/gp-data", params)
     if result["total"] != len(result["items"]):
         raise RuntimeError("群单接口没有返回完整日期范围")
-    return result["items"]
+    return result
 
 
-def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning):
+def read_signals(client, start, end):
+    return read_signal_page(client, {"start_date": start, "end_date": end})["items"]
+
+
+def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning, target_ids=None):
     market = Market(client, symbol, as_of_ms, use_kline_archive=True)
     rows = []
     sequence = list(signal_sequence(signals))
@@ -37,7 +41,9 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
                 and signal.strategy_type != first.strategy_type):
             opposing[first.id] = min(opposing.get(first.id, signal.available_ms), signal.available_ms)
     for signal, first in sequence:
-        if signal.original_ms < start_ms:
+        if target_ids is None and signal.original_ms < start_ms:
+            continue
+        if target_ids is not None and signal.id not in target_ids:
             continue
         detail = {"original_signal_ms": signal.original_ms, "side": signal.side, "limit": signal.entry,
                   "stop": signal.stop, "targets": signal.targets, "reported": signal.reported,
@@ -46,14 +52,15 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
                   "channel_model_pass": signal.channel["reported_model"],
                   "channel_rule_pass": signal.channel["reported_rule"]}
         row = {"signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms, "detail": detail}
-        vector = features(signal, market)
-        if vector and use_positioning:
-            extra = positioning_features(market, signal.available_ms)
-            if extra:
-                vector.update(extra)
-        if vector:
-            vector.update(signal.channel["features"])
-        detail["features"] = vector
+        if target_ids is None:
+            vector = features(signal, market)
+            if vector and use_positioning:
+                extra = positioning_features(market, signal.available_ms)
+                if extra:
+                    vector.update(extra)
+            if vector:
+                vector.update(signal.channel["features"])
+            detail["features"] = vector
         if first is not None:
             detail.update({"first_signal_id": first.id, "gap_ms": signal.original_ms - first.original_ms,
                            "direction_conflict": signal.side != first.side})
@@ -65,31 +72,27 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
     return rows, list(market.failures.values())
 
 
-def train(client, args):
-    if args.start > args.end:
-        raise ValueError("结束日期必须等于或晚于开始日期")
+def group_signals(source, output_ids):
     rows = []
     grouped = defaultdict(list)
-    start_ms = int(datetime.combine(args.start, wall_time.min, SHANGHAI).timestamp() * 1000)
-    source = read_signals(client, args.start - timedelta(days=1), args.end)
-    count_in_range = sum(row["date"] >= args.start.isoformat() for row in source)
     for row in source:
         try:
             signal = Signal.from_api(row)
         except (TypeError, ValueError, KeyError) as error:
-            if row["date"] >= args.start.isoformat():
+            if row["id"] in output_ids:
                 rows.append({"signal_id": row["id"], "symbol": row["gp_name"], "signal_ms": 0,
                              "status": "invalid_signal", "net_return": None, "detail": {"reason": str(error)}})
         else:
             grouped[signal.symbol].append(signal)
-    if not grouped:
-        raise RuntimeError("日期范围内没有有效群单")
-    print(f"开始回放 {count_in_range} 笔、{len(grouped)} 个标的", file=sys.stderr, flush=True)
-    as_of_ms = time.time_ns() // 1_000_000
-    rules = ReplayRules(args.entry_minutes, args.hold_minutes, args.fee_bps, args.slippage_bps)
+    return grouped, rows
+
+
+def analyze_symbols(client, grouped, start_ms, as_of_ms, rules, workers, use_positioning, target_ids=None):
+    rows = []
     market_failures = []
-    with ThreadPoolExecutor(max_workers=args.workers) as executor:
-        work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms, rules, args.positioning): symbol
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms,
+                                rules, use_positioning, target_ids): symbol
                 for symbol, group in grouped.items()}
         for count, task in enumerate(as_completed(work), 1):
             try:
@@ -102,6 +105,24 @@ def train(client, args):
                 raise RuntimeError(f"处理 {work[task]} 失败：{error}") from error
             if count % 20 == 0 or count == len(work):
                 print(f"行情回放 {count}/{len(work)} 个标的，{len(rows)} 笔", file=sys.stderr, flush=True)
+    return rows, market_failures
+
+
+def train(client, args):
+    if args.start > args.end:
+        raise ValueError("结束日期必须等于或晚于开始日期")
+    start_ms = int(datetime.combine(args.start, wall_time.min, SHANGHAI).timestamp() * 1000)
+    source = read_signals(client, args.start - timedelta(days=1), args.end)
+    target_ids = {row["id"] for row in source if row["date"] >= args.start.isoformat()}
+    grouped, rows = group_signals(source, target_ids)
+    if not grouped:
+        raise RuntimeError("日期范围内没有有效群单")
+    print(f"开始回放 {len(target_ids)} 笔、{len(grouped)} 个标的", file=sys.stderr, flush=True)
+    as_of_ms = time.time_ns() // 1_000_000
+    rules = ReplayRules(args.entry_minutes, args.hold_minutes, args.fee_bps, args.slippage_bps)
+    replayed, market_failures = analyze_symbols(client, grouped, start_ms, as_of_ms, rules,
+                                                args.workers, args.positioning)
+    rows.extend(replayed)
     rows.sort(key=lambda row: (row["signal_ms"], row["signal_id"]))
     settings = {
         **asdict(rules), "market": "binance_usdm_contract_price", "start_date": args.start.isoformat(),
@@ -131,6 +152,54 @@ def train(client, args):
                       separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     saved = json.loads(client.put(f"/api/ml/runs/{run_id}", body, "application/json"))
     return {"run_id": run_id, "stop_loss_updated": saved.get("stop_loss_updated", 0), "report": report}
+
+
+def replay_unbacktested(client, args):
+    params = {"unbacktested": 1}
+    if args.start is None:
+        params["all_dates"] = 1
+    else:
+        params.update(start_date=args.start, end_date=args.end)
+    symbol_filter = {"symbol": args.symbol, "symbol_exact": 1} if args.symbol else {}
+    params.update(symbol_filter)
+    if args.run_id:
+        params["backtest_run_id"] = str(args.run_id)
+    page = read_signal_page(client, params)
+    if not page.get("unbacktested"):
+        raise RuntimeError("策略接口尚未支持未回测筛选，请重启新版 Go 服务")
+
+    missing = page["items"]
+    output = {"backtest_run_id": page.get("backtest_run_id"), "signal_count": len(missing),
+              "replay_status_counts": {}, "market_request_failures": [], "signals": []}
+    if not missing:
+        return output
+
+    symbols = {row["gp_name"].strip().upper().removesuffix(".P") for row in missing}
+    target_ids = {row["id"] for row in missing}
+    first = date.fromisoformat(min(row["date"] for row in missing))
+    last = date.fromisoformat(max(row["date"] for row in missing))
+    source = read_signal_page(client, {"start_date": first - timedelta(days=1),
+                                       "end_date": last + timedelta(days=1), **symbol_filter})["items"]
+    source = [row for row in source if row["gp_name"].strip().upper().removesuffix(".P") in symbols]
+    grouped, rows = group_signals(source, target_ids)
+    grouped = {symbol: group for symbol, group in grouped.items() if any(s.id in target_ids for s in group)}
+    print(f"开始回放 {len(target_ids)} 笔未回测策略", file=sys.stderr, flush=True)
+    rule_values = asdict(ReplayRules())
+    if output["backtest_run_id"]:
+        settings = client.json(f"/api/ml/runs/{output['backtest_run_id']}")["settings"]
+        rule_values.update({key: settings[key] for key in rule_values if key in settings})
+    rule_values.update({key: getattr(args, key) for key in rule_values if getattr(args, key) is not None})
+    rules = ReplayRules(**rule_values)
+    as_of_ms = time.time_ns() // 1_000_000
+    replayed, failures = analyze_symbols(client, grouped, 0, as_of_ms, rules, args.workers, False, target_ids)
+    rows.extend(replayed)
+    if {row["signal_id"] for row in rows} != target_ids:
+        raise RuntimeError("部分未回测策略在读取上下文时已变更，请重新查询")
+    rows.sort(key=lambda row: (row["signal_ms"], row["signal_id"]), reverse=True)
+    output.update({"rules": rule_values, "replay_status_counts": dict(Counter(row["status"] for row in rows)),
+                   "market_request_failures": sorted(failures, key=lambda x: (x["symbol"], x["series"], x["start_ms"])),
+                   "signals": rows})
+    return output
 
 
 def score(client, args):
@@ -180,24 +249,42 @@ def score(client, args):
             "passes_high_only": passes_high_score(probability, cutoff)}
 
 
+def replay_options(command):
+    command.add_argument("--workers", type=int, default=6)
+    command.add_argument("--entry-minutes", type=int, default=60)
+    command.add_argument("--hold-minutes", type=int, help="可选的模拟持仓上限，省略时持有到策略出场或行情截止")
+    command.add_argument("--fee-bps", type=float, default=5)
+    command.add_argument("--slippage-bps", type=float, default=2)
+
+
+def market_symbol(value):
+    symbol = value.strip().upper().removesuffix(".P")
+    if not SYMBOL.fullmatch(symbol):
+        raise argparse.ArgumentTypeError("无效的币安合约标的")
+    return symbol
+
+
 def parser():
-    commands = argparse.ArgumentParser(description="GP 群单模型训练及打分")
+    commands = argparse.ArgumentParser(description="GP 群单模型训练、回放及打分")
     commands.add_argument("--api-url", default=os.environ.get("GP_API_URL", "http://127.0.0.1:8080"))
     commands.add_argument("--kline-weight-per-second", type=float, default=24)
     modes = commands.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("train", help="按时间训练、回测并写入 MySQL")
     run.add_argument("--start", type=date.fromisoformat, required=True)
     run.add_argument("--end", type=date.fromisoformat, required=True)
-    run.add_argument("--workers", type=int, default=6)
-    run.add_argument("--entry-minutes", type=int, default=60)
-    run.add_argument("--hold-minutes", type=int, help="可选的模拟持仓上限，省略时持有到策略出场或行情截止")
-    run.add_argument("--fee-bps", type=float, default=5)
-    run.add_argument("--slippage-bps", type=float, default=2)
+    replay_options(run)
     run.add_argument("--target-coverage", type=float, default=0.5, help="校准期高分筛选覆盖率上限，默认 0.5")
     run.add_argument("--size-threshold", type=float, default=0.5)
     run.add_argument("--high-notional", type=float, default=25)
     run.add_argument("--low-notional", type=float, default=12)
     run.add_argument("--no-positioning", dest="positioning", action="store_false")
+    pending = modes.add_parser("replay", help="仅回放所选批次未纳入的策略，输出到终端")
+    pending.add_argument("--run-id", type=uuid.UUID, help="对照批次，省略时使用最新批次")
+    pending.add_argument("--symbol", type=market_symbol, help="按完整合约标的筛选，例如 BTCUSDT")
+    pending.add_argument("--start", type=date.fromisoformat)
+    pending.add_argument("--end", type=date.fromisoformat)
+    replay_options(pending)
+    pending.set_defaults(entry_minutes=None, fee_bps=None, slippage_bps=None)
     single = modes.add_parser("score", help="从 MySQL 加载模型并为一笔群单打分")
     single.add_argument("--date", type=date.fromisoformat, default=datetime.now(SHANGHAI).date())
     single.add_argument("--signal-id", type=int, required=True)
@@ -211,17 +298,26 @@ def main():
     args = input_parser.parse_args()
     if not math.isfinite(args.kline_weight_per_second) or args.kline_weight_per_second <= 0:
         input_parser.error("K 线每秒权重需要是正数")
+    if args.mode in ("train", "replay"):
+        if any(cost is not None and (not math.isfinite(cost) or cost < 0)
+               for cost in (args.fee_bps, args.slippage_bps)):
+            input_parser.error("交易成本必须是有限的非负数")
+        if any(value is not None and value < 1 for value in (args.workers, args.entry_minutes, args.hold_minutes)):
+            input_parser.error("并发、入场时限及显式指定的持仓时限必须为正整数")
+    if args.mode == "replay":
+        if (args.start is None) != (args.end is None):
+            input_parser.error("指定日期范围时需要同时填写 --start 和 --end")
+        if args.start is not None and args.start > args.end:
+            input_parser.error("结束日期必须等于或晚于开始日期")
     if args.mode == "train":
-        amounts = (args.fee_bps, args.slippage_bps, args.high_notional, args.low_notional)
-        if not all(map(math.isfinite, amounts)) or min(amounts) < 0 or not 0 <= args.low_notional <= args.high_notional or args.high_notional <= 0:
-            input_parser.error("交易成本和名义仓位必须是有限的有效数值")
+        if (not math.isfinite(args.high_notional) or not math.isfinite(args.low_notional)
+                or not 0 <= args.low_notional <= args.high_notional or args.high_notional <= 0):
+            input_parser.error("名义仓位必须是有限的有效数值")
         if not 0 < args.target_coverage < 1 or not 0 < args.size_threshold < 1:
             input_parser.error("覆盖率和仓位阈值必须介于 0 和 1 之间")
-        if min(args.workers, args.entry_minutes) < 1 or (args.hold_minutes is not None and args.hold_minutes < 1):
-            input_parser.error("并发、入场时限及显式指定的持仓时限必须为正整数")
     client = Client(args.api_url, args.kline_weight_per_second)
     try:
-        output = train(client, args) if args.mode == "train" else score(client, args)
+        output = {"train": train, "replay": replay_unbacktested, "score": score}[args.mode](client, args)
     except (RuntimeError, ValueError, OSError) as error:
         print(f"训练工具：{error}", file=sys.stderr)
         return 1

@@ -74,6 +74,7 @@
             <label for="page-size">每页条数</label>
             <input id="page-size" name="page_size" type="number" min="1" step="1" value="40" required>
           </div>
+          <label class="filter-check"><input type="checkbox" name="unbacktested">仅看未回测</label>
           <div class="filter-actions">
             <button type="submit" class="button primary">查询</button>
             <button type="button" class="button secondary" id="today">今天</button>
@@ -158,6 +159,7 @@
           <th scope="col" class="numeric">技术评分</th>
           <th scope="col" class="numeric" id="backtest-score-header" hidden>成交后净赚概率</th>
           <th scope="col">结果</th>
+          <th scope="col" title="按全部日期统计该标的">标的历史胜率 / 止损率</th>
           <th scope="col"><span class="sr-only">操作</span></th>
         </tr>
       </thead>

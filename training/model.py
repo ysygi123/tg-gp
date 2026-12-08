@@ -20,6 +20,7 @@ from .strategy import FEATURES, RATIO_FEATURES, SHANGHAI
 
 
 STRATEGY_TYPES = ("range", "trend", "unknown")
+TAKE_PROFIT_LEVELS = ("tp1", "tp2", "tp3")
 MIN_CALIBRATION_SAMPLES = 25
 MIN_FILTER_TRADES = 25
 MIN_FILTER_TRADES_PER_PERIOD = 10
@@ -179,14 +180,17 @@ def stop_rate(rows):
 
 
 def select_high_score_cutoffs(rows, scores, max_coverage):
+    validation = {kind: {"tested_cutoffs": 0, "enough_samples_cutoffs": 0,
+                         "profitable_cutoffs": 0, "qualified_cutoffs": 0} for kind in STRATEGY_TYPES}
     early, late = calibration_periods(rows)
     baselines = [stop_rate([row for row, include in zip(rows, period) if include]) for period in (early, late)]
     if None in baselines:
-        return {}
+        return {}, validation
 
     budget = int(len(rows) * max_coverage)
     options = [[] for _ in STRATEGY_TYPES]
     for kind, candidates in zip(STRATEGY_TYPES, options):
+        counts = validation[kind]
         candidates.append((None, 0, 0.0))
         group = [(row, float(score), first, last)
                  for row, score, first, last in zip(rows, scores, early, late) if strategy_type(row) == kind]
@@ -200,16 +204,25 @@ def select_high_score_cutoffs(rows, scores, max_coverage):
             if len(selected) > count or cutoff in cutoffs:
                 continue
             cutoffs.add(cutoff)
+            counts["tested_cutoffs"] += 1
             periods = ([row for row, first, _ in selected if first], [row for row, _, last in selected if last])
-            if all(len(period) >= MIN_FILTER_TRADES_PER_PERIOD and stop_rate(period) <= baseline
-                   and sum(row["net_return"] for row in period) > 0 for period, baseline in zip(periods, baselines)):
-                pnl = sum(row["net_return"] for period in periods for row in period)
-                candidates.append((cutoff, len(selected), pnl))
+            if any(len(period) < MIN_FILTER_TRADES_PER_PERIOD for period in periods):
+                continue
+            counts["enough_samples_cutoffs"] += 1
+            if any(sum(row["net_return"] for row in period) <= 0 for period in periods):
+                continue
+            counts["profitable_cutoffs"] += 1
+            if any(stop_rate(period) > baseline for period, baseline in zip(periods, baselines)):
+                continue
+            counts["qualified_cutoffs"] += 1
+            pnl = sum(row["net_return"] for period in periods for row in period)
+            candidates.append((cutoff, len(selected), pnl))
 
     best = max((combination for combination in product(*options)
                 if sum(count for _, count, _ in combination) <= budget),
                key=lambda combination: sum(pnl for _, _, pnl in combination))
-    return {kind: cutoff for kind, (cutoff, _, _) in zip(STRATEGY_TYPES, best) if cutoff is not None}
+    chosen = {kind: cutoff for kind, (cutoff, _, _) in zip(STRATEGY_TYPES, best) if cutoff is not None}
+    return chosen, validation
 
 
 def passes_high_score(probability, cutoff):
@@ -220,9 +233,16 @@ def strategy_stats(rows, sizes):
     trades = [(row, size) for row, size in zip(rows, sizes) if size > 0]
     trades.sort(key=lambda item: item[0]["detail"]["outcome_known_ms"])
     changes = {}
+    target_counts = Counter()
+    target_hits = Counter()
     for row, size in trades:
-        stamp = row["detail"]["outcome_known_ms"]
+        detail = row["detail"]
+        stamp = detail["outcome_known_ms"]
         changes[stamp] = changes.get(stamp, 0.0) + row["net_return"] * size
+        configured = TAKE_PROFIT_LEVELS[:len(detail.get("targets", ()))]
+        exits = {exit["event"] for exit in detail.get("exits", ())}
+        target_counts.update(configured)
+        target_hits.update(level for level in configured if level in exits)
     equity = peak = drawdown = 0.0
     for pnl in changes.values():
         equity += pnl
@@ -234,6 +254,11 @@ def strategy_stats(rows, sizes):
         "wins": sum(row["net_return"] > 0 for row, _ in trades),
         "win_rate": sum(row["net_return"] > 0 for row, _ in trades) / count if count else None,
         "stop_rate": stop_rate([row for row, _ in trades]),
+        "take_profit_levels": {
+            level: {"count": target_counts[level], "hits": target_hits[level],
+                    "rate": target_hits[level] / target_counts[level] if target_counts[level] else None}
+            for level in TAKE_PROFIT_LEVELS
+        },
         "total_notional_u": sum(size for _, size in trades), "net_pnl_u": equity,
         "average_net_pnl_u": equity / count if count else None, "realized_max_drawdown_u": drawdown,
     }
@@ -313,7 +338,8 @@ def train_models(rows, settings):
     for variant, names in variants.items():
         bundle = fit(train_data["train"], train_data["validation"], names)
         calibration = train_data["validation"]
-        cutoffs = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration), settings["target_coverage"])
+        cutoffs, validation = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration),
+                                                        settings["target_coverage"])
         bundle["high_only_cutoffs"] = cutoffs
         scored = full["test"] if variant == "klines" else train_data["test"]
         scores = predict_rows(bundle, scored)
@@ -333,7 +359,8 @@ def train_models(rows, settings):
         report["reference_score_counts"][variant] = len(reference)
 
         args = (cutoffs, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
-        metrics = {"high_only_cutoffs": cutoffs, "calibration_uses_model_score": bundle["use_model_score"],
+        metrics = {"high_only_cutoffs": cutoffs, "high_only_validation": validation,
+                   "calibration_uses_model_score": bundle["use_model_score"],
                    "estimator_family": bundle["estimator_family"],
                    "estimator_validation_brier": bundle["estimator_validation_brier"],
                    "test": evaluate(scored, scores, *args)}

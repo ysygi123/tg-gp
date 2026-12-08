@@ -5,9 +5,10 @@ from dataclasses import replace
 from datetime import datetime
 from unittest.mock import patch
 
+from .__main__ import analyze_symbol
 from .channel import parse_channel
 from .market import ApiError, DAY, HOUR, MINUTE, Market
-from .model import fit, predict_rows, select_high_score_cutoffs, split_rows, train_models
+from .model import fit, predict_rows, select_high_score_cutoffs, split_rows, strategy_stats, train_models
 from .strategy import (CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal,
                        closed_candles, features, hourly_feature_start, positioning_features, replay, signal_sequence)
 
@@ -33,6 +34,19 @@ class StrategyTest(unittest.TestCase):
     def setUp(self):
         self.signal = Signal(1, "BTCUSDT", 0, 10, 1, 100, 98, (102, 104), 0, 0, {})
         self.rules = ReplayRules(entry_minutes=2, hold_minutes=3, fee_bps=0, slippage_bps=0)
+
+    def test_targeted_replay_preserves_covered_signals_for_repeat_detection(self):
+        channel = {"kind": "range", "format": "basic", "reported_model": None, "reported_rule": None}
+        first = replace(self.signal, channel=channel)
+        second = replace(first, id=2, original_ms=MINUTE, available_ms=MINUTE + 10)
+        with patch("training.__main__.features") as make_features:
+            rows, failures = analyze_symbol(None, first.symbol, [first, second], 0, HOUR,
+                                            self.rules, False, {second.id})
+        self.assertEqual([row["signal_id"] for row in rows], [second.id])
+        self.assertEqual(rows[0]["status"], "repeat_within_hour")
+        self.assertEqual(rows[0]["detail"]["first_signal_id"], first.id)
+        self.assertEqual(failures, [])
+        make_features.assert_not_called()
 
     def test_uses_only_completed_input_bars_and_lagged_ratios(self):
         bars = MarketFixture({0: "closed", 5 * MINUTE: "in progress"})
@@ -248,8 +262,14 @@ class StrategyTest(unittest.TestCase):
                         "outcome_known_ms": stamp, "strategy_type": kind, "stop_hit": net < 0,
                     }})
                     scores.append(probability)
-        self.assertEqual(select_high_score_cutoffs(rows, scores, .5), {"trend": .7})
-        self.assertEqual(select_high_score_cutoffs(rows, scores, .25), {})
+        cutoffs, validation = select_high_score_cutoffs(rows, scores, .5)
+        self.assertEqual(cutoffs, {"trend": .7})
+        self.assertEqual(validation["trend"]["qualified_cutoffs"], 1)
+        self.assertEqual(validation["range"]["enough_samples_cutoffs"], 1)
+        self.assertEqual(validation["range"]["profitable_cutoffs"], 0)
+        narrower, validation = select_high_score_cutoffs(rows, scores, .25)
+        self.assertEqual(narrower, {})
+        self.assertEqual(validation["range"]["tested_cutoffs"], 0)
 
     def test_negative_calibration_slope_does_not_reverse_base_model(self):
         train, calibration = [], []
@@ -274,6 +294,22 @@ class StrategyTest(unittest.TestCase):
         del unblended["training_win_rates"]
         raw = predict_rows(unblended, train[:1])[0]
         self.assertAlmostEqual(predict_rows(bundle, train[:1])[0], (raw + .25) / 2)
+
+    def test_replay_take_profit_rates_count_only_selected_trades_with_each_level(self):
+        rows = [
+            {"net_return": .01, "detail": {"outcome_known_ms": 1, "targets": [102, 104], "stop_hit": False,
+                                          "exits": [{"event": "tp1"}, {"event": "breakeven"}]}},
+            {"net_return": -.01, "detail": {"outcome_known_ms": 2, "targets": [102, 104, 106], "stop_hit": True,
+                                           "exits": [{"event": "stop"}]}},
+            {"net_return": .03, "detail": {"outcome_known_ms": 3, "targets": [102, 104, 106], "stop_hit": False,
+                                          "exits": [{"event": "tp1"}, {"event": "tp2"}, {"event": "tp3"}]}},
+        ]
+        selected = strategy_stats(rows, [25, 25, 0])["take_profit_levels"]
+        self.assertEqual(selected, {"tp1": {"count": 2, "hits": 1, "rate": .5},
+                                    "tp2": {"count": 2, "hits": 0, "rate": 0},
+                                    "tp3": {"count": 1, "hits": 0, "rate": 0}})
+        missing = strategy_stats(rows, [25, 0, 0])["take_profit_levels"]["tp3"]
+        self.assertEqual(missing, {"count": 0, "hits": 0, "rate": None})
 
     def test_reference_scores_do_not_enter_independent_test_metrics(self):
         start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)

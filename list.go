@@ -10,9 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 const dayFormat = "2006-01-02"
+
+var errBacktestNotFound = errors.New("回测批次不存在")
 
 type signalRow struct {
 	ID             int             `json:"id"`
@@ -35,6 +39,7 @@ type signalRow struct {
 	IsTP3          int             `json:"is_tp3"`
 	IsCancel       int             `json:"is_cancle"`
 	Backtest       json.RawMessage `json:"backtest,omitempty"`
+	HistoryStats   *outcomeCounts  `json:"symbol_history_stats,omitempty"`
 }
 
 type signalScope struct {
@@ -49,6 +54,7 @@ type signalScope struct {
 type signalPage struct {
 	signalScope
 	BacktestRun      string          `json:"backtest_run_id,omitempty"`
+	Unbacktested     bool            `json:"unbacktested,omitempty"`
 	BacktestStopLoss *int            `json:"backtest_stop_loss,omitempty"`
 	Page             int             `json:"page"`
 	PageSize         int             `json:"page_size"`
@@ -156,7 +162,7 @@ func symbolStatsOrderBy(query url.Values) (string, error) {
 		if direction != "" {
 			return "", errors.New("指定 sort_order 时需要填写 sort_by")
 		}
-		return "g.gp_name", nil
+		return "totals.gp_name", nil
 	case "tp1":
 		hits, count = "tp1_hits", "tp1_count"
 	case "tp2":
@@ -176,7 +182,8 @@ func symbolStatsOrderBy(query url.Values) (string, error) {
 	default:
 		return "", errors.New("sort_order 必须为 asc 或 desc")
 	}
-	return count + " = 0, CAST(" + hits + " AS DECIMAL(40,20)) / NULLIF(" + count + ", 0) " + direction + ", g.gp_name", nil
+	hits, count = "totals."+hits, "totals."+count
+	return count + " = 0, CAST(" + hits + " AS DECIMAL(40,20)) / NULLIF(" + count + ", 0) " + direction + ", totals.gp_name", nil
 }
 
 func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +191,11 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	backtestRun := query.Get("backtest_run_id")
 	if backtestRun != "" && !trainingRunID.MatchString(backtestRun) {
 		writeError(w, http.StatusBadRequest, "无效的回测批次 ID")
+		return
+	}
+	unbacktested := query.Get("unbacktested")
+	if unbacktested != "" && unbacktested != "1" {
+		writeError(w, http.StatusBadRequest, "仅查询未回测策略请使用 unbacktested=1")
 		return
 	}
 	scope, err := app.signalScope(query)
@@ -217,9 +229,13 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 
 	result, err := app.querySignals(r, signalPage{
 		signalScope: scope, Page: page, PageSize: pageSize,
-		BacktestRun: backtestRun, Items: []signalRow{},
+		BacktestRun: backtestRun, Unbacktested: unbacktested == "1", Items: []signalRow{},
 	}, statsOrder)
 	if err != nil {
+		if errors.Is(err, errBacktestNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
 		serverError(w, err)
 		return
 	}
@@ -250,6 +266,25 @@ func (app *application) listSymbolStats(w http.ResponseWriter, r *http.Request) 
 	}{scope, stats})
 }
 
+func resolveBacktestRun(ctx context.Context, tx *sql.Tx, requested string) (string, error) {
+	query := "SELECT id FROM ml_backtest_runs ORDER BY created_at DESC, id DESC LIMIT 1"
+	var args []any
+	if requested != "" {
+		query = "SELECT id FROM ml_backtest_runs WHERE id = ?"
+		args = append(args, requested)
+	}
+	var id string
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&id)
+	var databaseError *mysql.MySQLError
+	if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &databaseError) && databaseError.Number == 1146) {
+		if requested != "" {
+			return "", errBacktestNotFound
+		}
+		return "", nil
+	}
+	return id, err
+}
+
 func (app *application) querySignals(r *http.Request, result signalPage, statsOrder string) (signalPage, error) {
 	ctx := r.Context()
 	tx, err := app.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -259,6 +294,20 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 	defer tx.Rollback()
 
 	where, filterArgs := result.sqlFilter()
+	if result.Unbacktested {
+		result.BacktestRun, err = resolveBacktestRun(ctx, tx, result.BacktestRun)
+		if err != nil {
+			return result, err
+		}
+		if result.BacktestRun != "" {
+			where += ` AND NOT EXISTS (
+				SELECT 1 FROM ml_backtest_signals covered WHERE covered.run_id = ? AND covered.signal_id = g.id
+			)`
+			filterArgs = append(filterArgs, result.BacktestRun)
+			count := 0
+			result.BacktestStopLoss = &count
+		}
+	}
 
 	err = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*),
@@ -270,7 +319,8 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 		return result, err
 	}
 
-	if result.BacktestRun != "" {
+	includeBacktest := result.BacktestRun != "" && !result.Unbacktested
+	if includeBacktest {
 		var count int
 		err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM ml_backtest_signals b
@@ -300,7 +350,7 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 		       g.xuliezhuangtai_score, g.jishupingji_score, g.ai_score,
 		       g.is_fail, g.tp1, g.tp2, g.tp3, g.zs, g.rc, g.is_tp1, g.is_tp2, g.is_tp3, g.is_cancle`
 	var args []any
-	if result.BacktestRun != "" {
+	if includeBacktest {
 		query += `, IF(b.signal_id IS NULL, NULL, JSON_OBJECT(
 			'status', b.status,
 			'stop_hit', CAST(CASE
@@ -351,7 +401,7 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 			&row.SequenceScore, &row.TechnicalScore, &row.AIScore, &row.IsFail, &row.TP1, &row.TP2,
 			&row.TP3, &row.Stop, &row.Entry, &row.IsTP1, &row.IsTP2, &row.IsTP3, &row.IsCancel}
 		var backtest []byte
-		if result.BacktestRun != "" {
+		if includeBacktest {
 			fields = append(fields, &backtest)
 		}
 		if err := rows.Scan(fields...); err != nil {
@@ -364,7 +414,43 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 	if err := rows.Err(); err != nil {
 		return result, err
 	}
+	if len(result.Items) > 0 {
+		stats := result.SymbolStats
+		if !result.AllDates || result.Symbol == "" || result.Unbacktested {
+			stats, err = queryPageSymbolStats(ctx, tx, result.Items)
+			if err != nil {
+				return result, err
+			}
+		}
+		byName := make(map[string]*outcomeCounts, len(stats))
+		for i := range stats {
+			byName[strings.ToUpper(stats[i].Name)] = &stats[i].outcomeCounts
+		}
+		for i := range result.Items {
+			item := &result.Items[i]
+			item.HistoryStats = byName[strings.ToUpper(item.Name)]
+		}
+	}
 	return result, tx.Commit()
+}
+
+func queryPageSymbolStats(ctx context.Context, tx *sql.Tx, items []signalRow) ([]symbolStats, error) {
+	seen := make(map[string]bool)
+	names := make([]string, 0)
+	for _, item := range items {
+		name := strings.ToUpper(item.Name)
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return nil, err
+	}
+	return querySymbolStats(ctx, tx, ` WHERE UPPER(g.gp_name) IN (
+		SELECT names.symbol FROM JSON_TABLE(?, '$[*]' COLUMNS (symbol VARCHAR(255) PATH '$')) names
+	)`, []any{string(encoded)}, "totals.gp_name")
 }
 
 type symbolStatsQuerier interface {
@@ -399,14 +485,18 @@ func (counts *outcomeCounts) add(item outcomeCounts) {
 
 func querySymbolStats(ctx context.Context, db symbolStatsQuerier, where string, args []any, orderBy string) ([]symbolStats, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT g.gp_name,
-		       SUM(g.included) AS signal_count,
-		       SUM(g.has_tp1) AS tp1_count, SUM(g.hit_tp1) AS tp1_hits,
-		       SUM(g.has_tp2) AS tp2_count, SUM(g.hit_tp2) AS tp2_hits,
-		       SUM(g.has_tp3) AS tp3_count, SUM(g.hit_tp3) AS tp3_hits,
-		       SUM(g.hit_stop_loss) AS stop_loss_hits
-		FROM (SELECT g.gp_name, `+outcomeFlags+` FROM gp_data g`+where+`) g
-		GROUP BY g.gp_name ORDER BY `+orderBy, args...)
+		SELECT totals.*
+		FROM (
+			SELECT flags.gp_name,
+			       SUM(flags.included) AS signal_count,
+			       SUM(flags.has_tp1) AS tp1_count, SUM(flags.hit_tp1) AS tp1_hits,
+			       SUM(flags.has_tp2) AS tp2_count, SUM(flags.hit_tp2) AS tp2_hits,
+			       SUM(flags.has_tp3) AS tp3_count, SUM(flags.hit_tp3) AS tp3_hits,
+			       SUM(flags.hit_stop_loss) AS stop_loss_hits
+			FROM (SELECT g.gp_name, `+outcomeFlags+` FROM gp_data g`+where+`) flags
+			GROUP BY flags.gp_name
+		) totals
+		ORDER BY `+orderBy, args...)
 	if err != nil {
 		return nil, err
 	}

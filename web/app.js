@@ -172,11 +172,11 @@ function selectBacktest(run) {
       backtestMetricRow(name + " · 按分数调仓", metrics.score_sizing),
     );
   }
-  const byStrategy = report.variants?.channel?.by_strategy;
+  const channel = report.variants?.channel;
   for (const [key, name] of Object.entries(strategyNames)) {
-    const stats = byStrategy?.[key];
+    const stats = channel?.by_strategy?.[key];
     if (stats) rows.push(backtestMetricRow(name + " · 全部跟单", stats.all_follow),
-      backtestMetricRow(name + " · 只做群单特征高分单", stats.high_scores_only));
+      backtestMetricRow(name + " · " + strategyFilterLabel(channel, key), stats.high_scores_only));
   }
   byId("backtest-rows").replaceChildren(...rows);
   const testStart = (report.test_start || "").slice(0, 10);
@@ -200,6 +200,17 @@ function selectBacktest(run) {
   ].filter(Boolean).join(" · ");
   byId("view-test-signals").disabled = !testStart || !settings.end_date;
   byId("backtest-report").hidden = false;
+}
+
+function strategyFilterLabel(variant, kind) {
+  const cutoffs = variant.high_only_cutoffs;
+  if (!cutoffs || Number.isFinite(cutoffs[kind])) return "只做群单特征高分单";
+  const validation = variant.high_only_validation?.[kind];
+  if (!validation) return "未启用高分筛选";
+  if (!validation.enough_samples_cutoffs) return "校准样本或覆盖率不足";
+  if (!validation.profitable_cutoffs) return "高分单未在两段校准期都盈利";
+  if (!validation.qualified_cutoffs) return "高分单止损率未达标";
+  return "未进入高分组合";
 }
 
 function backtestMetricRow(label, stats) {
@@ -291,21 +302,23 @@ async function loadStatistics() {
 function renderPage(data) {
   byId("metric-total").textContent = number.format(data.total);
   byId("metric-profit").textContent = number.format(data.take_profit);
-  byId("metric-stop-label").textContent = data.backtest_stop_loss == null ? "已记录止损" : "本批次回测止损";
-  byId("metric-stop").textContent = number.format(data.backtest_stop_loss ?? data.stop_loss);
-  byId("active-period").textContent = formatScope(data);
+  const showReplayStops = !data.unbacktested && data.backtest_stop_loss != null;
+  byId("metric-stop-label").textContent = showReplayStops ? "本批次回测止损" : "已记录止损";
+  byId("metric-stop").textContent = number.format(showReplayStops ? data.backtest_stop_loss : data.stop_loss);
+  byId("active-period").textContent = formatScope(data) + (data.unbacktested ? " · 仅未回测" : "");
   renderSymbolStats(listStats, data.symbol_stats ?? [], listStatsSort);
   renderSignalResults(data);
 }
 
 function renderSignalResults(data, prefix = "") {
-  const showBacktest = Boolean(data.backtest_run_id);
+  const showBacktest = Boolean(data.backtest_run_id) && !data.unbacktested;
   byId(prefix + "backtest-score-header").hidden = !showBacktest;
   const rows = document.createDocumentFragment();
   for (const item of data.items) rows.append(renderRow(item, showBacktest));
   byId(prefix + "rows").replaceChildren(rows);
   byId(prefix + "signals-table").hidden = data.total === 0;
-  setTableStatus(byId(prefix + "table-status"), data.total ? "" : "当前查询暂无策略记录。");
+  const emptyMessage = data.unbacktested ? "当前查询范围内没有未回测的策略。" : "当前查询暂无策略记录。";
+  setTableStatus(byId(prefix + "table-status"), data.total ? "" : emptyMessage);
   byId(prefix + "pagination").hidden = data.total === 0;
   if (!data.total) return;
 
@@ -385,6 +398,29 @@ function renderRateRows(container, stats, label) {
 function rateCell(hits, total) {
   const cell = node("td", total ? percent(hits / total) : "—", "numeric");
   if (total) cell.append(node("span", number.format(hits) + " / " + number.format(total), "rate-count"));
+  return cell;
+}
+
+function historicalRatesCell(stats) {
+  const cell = labeledCell("标的历史胜率 / 止损率", "", "historical-rates-cell");
+  const rates = node("div", "", "historical-rates");
+  for (const [label, hits, count] of [
+    ["TP1", stats?.tp1_hits, stats?.tp1_count],
+    ["TP2", stats?.tp2_hits, stats?.tp2_count],
+    ["TP3", stats?.tp3_hits, stats?.tp3_count],
+    ["止损", stats?.stop_loss_hits, stats?.signal_count],
+  ]) {
+    const rate = count ? hits / count : null;
+    const badge = node("span", label + " " + percent(rate), "rate-badge");
+    if (rate != null) {
+      badge.dataset.band = String(Math.min(4, Math.floor(hits * 5 / count)));
+      badge.title = label + " · " + number.format(hits) + " / " + number.format(count) + " 笔";
+    } else {
+      badge.title = label + "暂无统计样本";
+    }
+    rates.append(badge);
+  }
+  cell.append(rates);
   return cell;
 }
 
@@ -517,7 +553,7 @@ function renderRow(item, showBacktest) {
   button.setAttribute("aria-label", "查看 " + item.gp_name + " 策略详情");
   button.addEventListener("click", () => showDetails(item));
   detail.append(button);
-  row.append(result, detail);
+  row.append(result, historicalRatesCell(item.symbol_history_stats), detail);
   for (const cell of row.cells) cell.setAttribute("role", "cell");
   return row;
 }
@@ -609,6 +645,7 @@ function showDetails(item) {
 
 function applyFilter() {
   activeQuery = { ...scopeQuery(filter), page_size: pageSize.valueAsNumber };
+  if (filter.elements.unbacktested.checked) activeQuery.unbacktested = "1";
   load();
 }
 
@@ -616,12 +653,13 @@ byId("backtest-run").addEventListener("change", (event) => {
   const run = backtests.find((item) => item.id === event.target.value);
   if (run) {
     selectBacktest(run);
-    load(activePage);
+    load(activeQuery.unbacktested ? 1 : activePage);
   }
 });
 byId("view-test-signals").addEventListener("click", () => {
   if (!pageSize.reportValidity() || !selectedBacktest) return;
   filter.elements.mode.value = "range";
+  filter.elements.unbacktested.checked = false;
   syncDateMode(filter);
   filter.elements.start_date.value = selectedBacktest.report.test_start.slice(0, 10);
   filter.elements.end_date.value = selectedBacktest.settings.end_date;
