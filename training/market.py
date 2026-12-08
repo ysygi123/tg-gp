@@ -3,6 +3,8 @@ import gzip
 import io
 import json
 import math
+import random
+import sys
 import threading
 import time
 import zipfile
@@ -18,6 +20,8 @@ DAY = 24 * HOUR
 BAR_MS = {"1m": MINUTE, "5m": 5 * MINUTE, "1h": HOUR}
 KLINE_CHUNK_MS = {"1m": 8 * HOUR, "5m": DAY, "1h": DAY}
 ARCHIVE = "https://data.binance.vision/data/futures/um/daily/metrics"
+KLINE_ARCHIVE = "https://data.binance.vision/data/futures/um"
+TEMPORARY_HTTP = (429, 500, 502, 503, 504)
 DIRECT_HTTP = build_opener(ProxyHandler({}))
 ENVIRONMENT_HTTP = build_opener(ProxyHandler(getproxies_environment()))
 
@@ -27,6 +31,16 @@ class ApiError(RuntimeError):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.upstream_code = upstream_code
+
+
+class NetworkError(RuntimeError):
+    pass
+
+
+def retryable(error):
+    return isinstance(error, NetworkError) or (
+        isinstance(error, ApiError) and error.status in TEMPORARY_HTTP
+    )
 
 
 def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
@@ -51,7 +65,7 @@ def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
                     detail = {}
                 if not isinstance(detail, dict):
                     detail = {}
-                if error.code not in (429, 502, 503, 504) or attempt == 3:
+                if error.code not in TEMPORARY_HTTP or attempt == 3:
                     raise ApiError(error.code, detail.get("error", error.reason), detail.get("upstream_code")) from error
                 retry = error.headers.get("Retry-After", "")
                 if retry.isdigit() and int(retry) > 60:
@@ -59,9 +73,9 @@ def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
                 delay = int(retry) if retry.isdigit() else 2 ** attempt
         except (URLError, TimeoutError) as error:
             if attempt == 3:
-                raise RuntimeError(f"无法连接 {url.split('?')[0]}: {error}") from error
+                raise NetworkError(f"无法连接 {url.split('?')[0]}: {error}") from error
             delay = 2 ** attempt
-        time.sleep(delay)
+        time.sleep(delay + random.uniform(0, .5))
 
 
 class Client:
@@ -98,11 +112,13 @@ def floor(timestamp, interval):
 
 
 class Market:
-    def __init__(self, client, symbol, as_of_ms):
+    def __init__(self, client, symbol, as_of_ms, use_kline_archive=False):
         self.client = client
         self.symbol = symbol
         self.as_of_ms = as_of_ms
         self.chunks = {}
+        self.failures = {}
+        self.kline_archives = {} if use_kline_archive else None
         self.invalid_symbol = False
 
     def cache_chunk(self, series, start, span, fetch):
@@ -121,7 +137,19 @@ class Market:
                 rows = {row[0]: row[1:] for row in json.loads(gzip.decompress(body))}
                 self.chunks[key] = rows
                 return rows
-        rows, cacheable = fetch(start, min(start + span, self.as_of_ms))
+        end = min(start + span, self.as_of_ms)
+        try:
+            rows, cacheable = fetch(start, end)
+        except (ApiError, NetworkError) as error:
+            if not retryable(error):
+                raise
+            failure = {"symbol": self.symbol, "series": series, "start_ms": start,
+                       "end_ms": end, "error": str(error)}
+            self.failures[key] = failure
+            if len(self.failures) <= 3:
+                print(f"行情待补 {self.symbol} {series} [{start}, {end}): {error}",
+                      file=sys.stderr, flush=True)
+            rows, cacheable = {}, False
         if rows and finished and cacheable:
             payload = gzip.compress(json.dumps([[key, *value] for key, value in rows.items()],
                                                separators=(",", ":"), allow_nan=False).encode())
@@ -129,13 +157,23 @@ class Market:
         self.chunks[key] = rows
         return rows
 
+    def candle_unavailable(self, interval, timestamp):
+        start = floor(timestamp, KLINE_CHUNK_MS[interval])
+        return (f"kline-{interval}", start) in self.failures
+
     def candles(self, interval, start, end):
         span = KLINE_CHUNK_MS[interval]
         step = BAR_MS[interval]
 
         def fetch(begin, finish):
             count = (finish - begin) // step
-            if self.invalid_symbol or not count:
+            if not count:
+                return {}, False
+            if self.kline_archives is not None and floor(begin, DAY) + DAY <= self.as_of_ms:
+                archived = self.archive_candles(interval, begin, finish)
+                if archived:
+                    return archived, True
+            if self.invalid_symbol:
                 return {}, False
             last_close = begin + count * step - 1
             self.client.limit_klines(count)
@@ -167,6 +205,53 @@ class Market:
             result.update((timestamp, bar) for timestamp, bar in rows.items() if start <= timestamp < end)
         return result
 
+    def archive_candles(self, interval, start, end):
+        step = BAR_MS[interval]
+        day = datetime.fromtimestamp(start / 1000, timezone.utc).date()
+        current_month = datetime.fromtimestamp(self.as_of_ms / 1000, timezone.utc).date().replace(day=1)
+        sources = [("daily", day.isoformat())]
+        if interval == "1h" and day < current_month:
+            sources.insert(0, ("monthly", day.strftime("%Y-%m")))
+        expected = range(start, floor(end, step), step)
+        for frequency, period in sources:
+            candles = self.kline_archive(interval, frequency, period)
+            if candles and all(stamp in candles for stamp in expected):
+                return {stamp: candles[stamp] for stamp in expected}
+        # A partial archive can omit part of an otherwise queryable range.
+        return {}
+
+    def kline_archive(self, interval, frequency, period):
+        key = (interval, frequency, period)
+        if key in self.kline_archives:
+            return self.kline_archives[key]
+        symbol = quote(self.symbol, safe="")
+        step = BAR_MS[interval]
+        url = f"{KLINE_ARCHIVE}/{frequency}/klines/{symbol}/{interval}/{symbol}-{interval}-{period}.zip"
+        try:
+            blob = request(url, max_bytes=10 << 20)
+            rows = {}
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                members = archive.infolist()
+                if len(members) != 1 or members[0].file_size > 32 << 20:
+                    raise ValueError("K 线归档格式异常")
+                with archive.open(members[0]) as binary:
+                    for fields in csv.reader(io.TextIOWrapper(binary, encoding="utf-8-sig")):
+                        if not fields or not fields[0].isdigit():
+                            continue
+                        stamp = int(fields[0])
+                        values = tuple(float(fields[index]) for index in (1, 2, 3, 4, 7))
+                        if (int(fields[6]) == stamp + step - 1 and stamp % step == 0
+                                and all(map(math.isfinite, values)) and values[2] > 0):
+                            rows[stamp] = values
+        except (ApiError, NetworkError) as error:
+            if not retryable(error) and getattr(error, "status", None) not in (403, 404):
+                raise
+            rows = None
+        except (ValueError, IndexError, zipfile.BadZipFile):
+            rows = None
+        self.kline_archives[key] = rows
+        return rows
+
     def ratios(self, start, end):
         result = {}
         for chunk in range(floor(start, DAY), end, DAY):
@@ -178,7 +263,12 @@ class Market:
         if end <= start:
             return {}, False
         if start + DAY <= self.as_of_ms:
-            archived = self.archived_ratios(start)
+            try:
+                archived = self.archived_ratios(start)
+            except (ApiError, NetworkError) as error:
+                if not retryable(error) or start + 29 * DAY <= self.as_of_ms:
+                    raise
+                archived = None
             if archived is not None and (archived or start + 29 * DAY <= self.as_of_ms):
                 return archived, True
         # The REST endpoints document a rolling 30-day window.

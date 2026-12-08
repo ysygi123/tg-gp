@@ -32,18 +32,20 @@ type signalRow struct {
 	IsTP2          int             `json:"is_tp2"`
 	IsTP3          int             `json:"is_tp3"`
 	IsCancel       int             `json:"is_cancle"`
+	Backtest       json.RawMessage `json:"backtest,omitempty"`
 }
 
 type signalPage struct {
-	Today      string      `json:"today"`
-	StartDate  string      `json:"start_date"`
-	EndDate    string      `json:"end_date"`
-	Page       int         `json:"page"`
-	PageSize   int         `json:"page_size"`
-	Total      int         `json:"total"`
-	TakeProfit int         `json:"take_profit"`
-	StopLoss   int         `json:"stop_loss"`
-	Items      []signalRow `json:"items"`
+	BacktestRun string      `json:"backtest_run_id,omitempty"`
+	Today       string      `json:"today"`
+	StartDate   string      `json:"start_date"`
+	EndDate     string      `json:"end_date"`
+	Page        int         `json:"page"`
+	PageSize    int         `json:"page_size"`
+	Total       int         `json:"total"`
+	TakeProfit  int         `json:"take_profit"`
+	StopLoss    int         `json:"stop_loss"`
+	Items       []signalRow `json:"items"`
 }
 
 func dateBounds(query url.Values, today string) (string, string, error) {
@@ -76,6 +78,11 @@ func dateBounds(query url.Values, today string) (string, string, error) {
 func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	today := time.Now().In(app.location).Format(dayFormat)
+	backtestRun := query.Get("backtest_run_id")
+	if backtestRun != "" && !trainingRunID.MatchString(backtestRun) {
+		writeError(w, http.StatusBadRequest, "无效的回测批次 ID")
+		return
+	}
 	start, end, err := dateBounds(query, today)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -102,7 +109,7 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 
 	result, err := app.querySignals(r, signalPage{
 		Today: today, StartDate: start, EndDate: end, Page: page, PageSize: pageSize,
-		Items: []signalRow{},
+		BacktestRun: backtestRun, Items: []signalRow{},
 	})
 	if err != nil {
 		serverError(w, err)
@@ -131,13 +138,37 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 	}
 
 	query := `
-		SELECT id, date, datetime, messsage_id, messages, gp_name,
-		       xuliezhuangtai_score, jishupingji_score, ai_score,
-		       is_fail, tp1, tp2, tp3, zs, rc, is_tp1, is_tp2, is_tp3, is_cancle
-		FROM gp_data
-		WHERE date BETWEEN ? AND ?
-		ORDER BY date DESC, datetime DESC, id DESC`
-	args := []any{result.StartDate, result.EndDate}
+		SELECT g.id, g.date, g.datetime, g.messsage_id, g.messages, g.gp_name,
+		       g.xuliezhuangtai_score, g.jishupingji_score, g.ai_score,
+		       g.is_fail, g.tp1, g.tp2, g.tp3, g.zs, g.rc, g.is_tp1, g.is_tp2, g.is_tp3, g.is_cancle`
+	var args []any
+	if result.BacktestRun != "" {
+		query += `, IF(b.signal_id IS NULL, NULL, JSON_OBJECT(
+			'status', b.status,
+			'stop_hit', CAST(CASE
+				WHEN b.status <> 'settled' THEN 'null'
+				WHEN ` + backtestStopHitSQL + ` THEN 'true'
+				ELSE 'false'
+			END AS JSON),
+			'net_return', b.net_return,
+			'scores', JSON_EXTRACT(b.detail, '$.scores'),
+			'reference_scores', JSON_EXTRACT(b.detail, '$.reference_scores'),
+			'split', JSON_EXTRACT(b.detail, '$.split'),
+			'original_signal_ms', JSON_EXTRACT(b.detail, '$.original_signal_ms'),
+			'available_ms', b.signal_ms,
+			'entry_ms', JSON_EXTRACT(b.detail, '$.entry_ms'),
+			'outcome_known_ms', JSON_EXTRACT(b.detail, '$.outcome_known_ms'),
+			'exits', JSON_EXTRACT(b.detail, '$.exits'),
+			'first_signal_id', JSON_EXTRACT(b.detail, '$.first_signal_id'),
+			'direction_conflict', JSON_EXTRACT(b.detail, '$.direction_conflict')))
+			FROM gp_data g
+			LEFT JOIN ml_backtest_signals b ON b.run_id = ? AND b.signal_id = g.id`
+		args = append(args, result.BacktestRun)
+	} else {
+		query += " FROM gp_data g"
+	}
+	query += " WHERE g.date BETWEEN ? AND ? ORDER BY g.date DESC, g.datetime DESC, g.id DESC"
+	args = append(args, result.StartDate, result.EndDate)
 	if result.Page == 0 {
 		result.Page = 1
 		result.PageSize = result.Total
@@ -156,12 +187,18 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 	for rows.Next() {
 		var row signalRow
 		var raw []byte
-		if err := rows.Scan(&row.ID, &row.Date, &row.DateTime, &row.MessageID, &raw, &row.Name,
+		fields := []any{&row.ID, &row.Date, &row.DateTime, &row.MessageID, &raw, &row.Name,
 			&row.SequenceScore, &row.TechnicalScore, &row.AIScore, &row.IsFail, &row.TP1, &row.TP2,
-			&row.TP3, &row.Stop, &row.Entry, &row.IsTP1, &row.IsTP2, &row.IsTP3, &row.IsCancel); err != nil {
+			&row.TP3, &row.Stop, &row.Entry, &row.IsTP1, &row.IsTP2, &row.IsTP3, &row.IsCancel}
+		var backtest []byte
+		if result.BacktestRun != "" {
+			fields = append(fields, &backtest)
+		}
+		if err := rows.Scan(fields...); err != nil {
 			return result, err
 		}
 		row.Messages = raw
+		row.Backtest = backtest
 		result.Items = append(result.Items, row)
 	}
 	if err := rows.Err(); err != nil {

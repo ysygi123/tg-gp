@@ -1,14 +1,16 @@
 import math
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import fmean, pstdev
+from typing import Optional
 from zoneinfo import ZoneInfo
 
-from .market import HOUR, MINUTE, floor
+from .market import HOUR, KLINE_CHUNK_MS, MINUTE, floor
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+HOURLY_BARS = 25
 FEATURES = (
     "long", "stop_distance", "tp1_distance", "target_count", "sequence_score", "technical_score",
     "return_15m", "return_30m", "return_60m", "volatility_60m", "relative_quote_volume",
@@ -19,6 +21,21 @@ RATIO_FEATURES = (
     "account_change_1h", "position_change_1h",
 )
 SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9_]{0,63}\Z")
+
+
+@dataclass(frozen=True)
+class ContractAdjustment:
+    starts_ms: int
+    resumes_ms: int
+
+
+CONTRACT_ADJUSTMENTS = {
+    # Binance canceled TP/SL orders and changed the contract size for the SNXX reverse split.
+    "SNXXUSDT": (ContractAdjustment(
+        int(datetime(2026, 12, 8, 1, tzinfo=timezone.utc).timestamp() * 1000),
+        int(datetime(2026, 12, 8, 2, 30, tzinfo=timezone.utc).timestamp() * 1000),
+    ),),
+}
 
 
 @dataclass(frozen=True)
@@ -78,12 +95,20 @@ def closed_candles(market, interval, step, count, as_of):
     return [candles[timestamp] for timestamp in expected]
 
 
+def hourly_feature_start(time_ms):
+    return floor(time_ms, HOUR) - HOURLY_BARS * HOUR
+
+
 def features(signal, market, btc_hourly):
     time_ms = signal.available_ms
+    hourly_start = hourly_feature_start(time_ms)
+    if any(hourly_start < event.resumes_ms and event.starts_ms <= time_ms
+           for event in CONTRACT_ADJUSTMENTS.get(signal.symbol, ())):
+        return None
     fast = closed_candles(market, "5m", 5 * MINUTE, 13, time_ms)
-    slow = closed_candles(market, "1h", HOUR, 25, time_ms)
+    slow = closed_candles(market, "1h", HOUR, HOURLY_BARS, time_ms)
     btc_end = floor(time_ms, HOUR)
-    hours = range(btc_end - 25 * HOUR, btc_end, HOUR)
+    hours = range(hourly_start, btc_end, HOUR)
     if fast is None or slow is None or not all(timestamp in btc_hourly for timestamp in hours):
         return None
     btc = [btc_hourly[timestamp][3] for timestamp in hours]
@@ -122,9 +147,19 @@ def positioning_features(market, time_ms):
 @dataclass(frozen=True)
 class ReplayRules:
     entry_minutes: int = 60
-    hold_minutes: int = 360
+    hold_minutes: Optional[int] = None
     fee_bps: float = 5.0
     slippage_bps: float = 2.0
+
+
+def signal_sequence(signals):
+    first = None
+    for signal in sorted(signals, key=lambda item: (item.original_ms, item.id)):
+        if first is not None and signal.original_ms < first.original_ms + HOUR:
+            yield signal, first
+        else:
+            first = signal
+            yield signal, None
 
 
 def write_exit(events, name, stamp, price, fraction):
@@ -134,7 +169,12 @@ def write_exit(events, name, stamp, price, fraction):
 def replay(signal, market, rules):
     first_bar = floor(signal.available_ms + MINUTE - 1, MINUTE)
     pending_end = first_bar + rules.entry_minutes * MINUTE
-    bars = market.candles("1m", first_bar, pending_end + rules.hold_minutes * MINUTE)
+    cutoff = floor(market.as_of_ms, MINUTE)
+    adjustment = next((event for event in CONTRACT_ADJUSTMENTS.get(signal.symbol, ())
+                       if first_bar < event.resumes_ms and event.starts_ms <= cutoff), None)
+    replay_end = min(cutoff, adjustment.starts_ms) if adjustment else cutoff
+    bars = {}
+    chunk_end = first_bar
     events = []
     filled = None
     filled_ms = None
@@ -144,15 +184,31 @@ def replay(signal, market, rules):
     direction = signal.side
     status = "no_fill"
     known_ms = None
-    for stamp in range(first_bar, pending_end + rules.hold_minutes * MINUTE, MINUTE):
-        if (filled is None and stamp >= pending_end) or (deadline is not None and stamp >= deadline):
+    cursor = first_bar
+    while cursor < replay_end:
+        stamp = cursor
+        cursor += MINUTE
+        if filled is None and stamp >= pending_end:
             break
+        # An already open position cannot change during a full hour that stays inside its levels.
+        if (filled is not None and stamp % HOUR == 0 and stamp + HOUR <= replay_end
+                and (deadline is None or stamp + HOUR < deadline)):
+            hour = market.candles("1h", stamp, stamp + HOUR).get(stamp)
+            if hour is not None:
+                best, worst = (hour[1], hour[2]) if direction == 1 else (hour[2], hour[1])
+                if direction * (best - signal.targets[hit_count]) < 0 and direction * (worst - signal.stop) > 0:
+                    cursor = stamp + HOUR
+                    continue
         when_closed = stamp + MINUTE - 1
-        if when_closed >= market.as_of_ms:
-            status = "pending"
-            break
+        if stamp >= chunk_end:
+            span = KLINE_CHUNK_MS["1m"]
+            chunk_end = min(floor(stamp, span) + span, replay_end)
+            bars = market.candles("1m", stamp, chunk_end)
         if stamp not in bars:
-            status = "invalid_market" if market.invalid_symbol else "market_gap"
+            if market.candle_unavailable("1m", stamp):
+                status = "market_unavailable"
+            else:
+                status = "invalid_market" if market.invalid_symbol else "market_gap"
             break
         o, h, l, c, _ = bars[stamp]
         best, worst = (h, l) if direction == 1 else (l, h)
@@ -164,7 +220,8 @@ def replay(signal, market, rules):
             intrabar_entry = direction * (o - signal.entry) > 0
             filled = signal.entry if intrabar_entry else o
             filled_ms = when_closed if intrabar_entry else stamp
-            deadline = stamp + rules.hold_minutes * MINUTE
+            if rules.hold_minutes is not None:
+                deadline = stamp + rules.hold_minutes * MINUTE
 
         if not intrabar_entry:
             if direction * (o - signal.stop) <= 0:
@@ -199,6 +256,12 @@ def replay(signal, market, rules):
             write_exit(events, "expiry", when_closed, c, remaining / len(signal.targets))
             status, known_ms = "settled", when_closed
             break
+    else:
+        if filled is not None or replay_end < pending_end:
+            if adjustment:
+                status, known_ms = "contract_adjustment", adjustment.starts_ms
+            else:
+                status = "pending"
 
     net = None
     if status == "settled":
@@ -206,4 +269,8 @@ def replay(signal, market, rules):
         cost_rate = (rules.fee_bps + rules.slippage_bps) / 10_000
         net = sum(event["fraction"] * (direction * (event["price"] / filled - 1)
                   - cost_rate * (1 + event["price"] / filled)) for event in events)
-    return status, net, {"entry_ms": filled_ms, "entry_price": filled, "outcome_known_ms": known_ms, "exits": events}
+    stop_hit = any(event["event"] == "stop" for event in events) if status == "settled" else None
+    return status, net, {
+        "entry_ms": filled_ms, "entry_price": filled, "outcome_known_ms": known_ms,
+        "exits": events, "stop_hit": stop_hit,
+    }

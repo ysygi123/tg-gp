@@ -38,6 +38,8 @@ mysql -h 127.0.0.1 -P 33306 -u root -p gp < migrations/002_normalize_gp_name.sql
 - `GET /api/gp-data?start_date=2026-12-01&end_date=2026-12-07` 返回指定范围的全部记录。
 - `GET /api/gp-data?start_date=2026-12-01&end_date=2026-12-07&page=2&page_size=100` 查询日期范围的第 2 页，每页 100 条。
 
+`POST /api/gp-data/ai-score` 接收 `{"id":123,"ai_score":"0.87654321"}`，只更新该记录的 `ai_score`。`id` 可从列表接口获取。返回和错误约定见 [AGENTS.md](AGENTS.md#post-apigp-dataai-score)。
+
 ## 导入
 
 点击页面右上角「导入 JSON」，选择 Telegram Desktop 导出的 `result.json`，或直接提交文件。
@@ -57,6 +59,10 @@ curl --fail-with-body http://127.0.0.1:8080/api/import \
 Go 服务提供 K 线、大户账户数多空比和大户持仓量多空比。启动后可通过同一地址直接调用，参数和示例见 [币安行情接口文档](docs/binance-market-api.md)。AI 可从 `GET /api/market/openapi.json` 读取 [OpenAPI 契约](web/api/market/openapi.json)。若上游要求鉴权，在服务端设置 `BINANCE_API_KEY`。
 
 ## 群单训练与回测
+
+启动训练接口、训练、单笔打分和补写止损的命令集中在 [命令速查](docs/strategy-commands.md)。
+
+首页的「模型回测」可切换近期批次，并比较同一批测试单上的成交数、胜率、模拟净收益和最大回撤。点击「查看测试期策略」后，列表和详情会展示该批次保存的逐单评分。接口和维护入口见 [项目导航](docs/project-guide.md)。
 
 Python 工具通过 Go API 读取群单和币安合约行情，按时间训练 Gradient Boosting 并回测。模型、逐单结果、回测报告和行情缓存保存在同一个 MySQL 库。初始化迁移、运行命令和结果口径见 [训练与回测说明](docs/strategy-training.md)。
 

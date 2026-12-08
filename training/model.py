@@ -125,6 +125,7 @@ def train_models(rows, settings):
     report["fit_and_calibrate_counts"] = {name: len(train_data[name]) for name in ("train", "validation")}
     report["positioning_compared"] = compare_ratios
     report["variants"] = {}
+    report["reference_score_counts"] = {}
     models = {}
     variants = {"klines": FEATURES}
     if compare_ratios:
@@ -138,6 +139,18 @@ def train_models(rows, settings):
         scores = predict(bundle, matrix(scored, names))
         for row, score in zip(scored, scores):
             row["detail"].setdefault("scores", {})[variant] = float(score)
+
+        required_features = set(names)
+        reference = [
+            row for row in rows
+            if variant not in row["detail"].get("scores", {})
+            and required_features.issubset(row["detail"].get("features") or {})
+        ]
+        if reference:
+            probabilities = predict(bundle, matrix(reference, names))
+            for row, probability in zip(reference, probabilities):
+                row["detail"].setdefault("reference_scores", {})[variant] = float(probability)
+        report["reference_score_counts"][variant] = len(reference)
 
         args = (cutoff, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
         metrics = {"high_only_cutoff": cutoff, "test": evaluate(scored, scores, *args)}

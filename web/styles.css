@@ -14,11 +14,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-width: 300px; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 a { color: inherit; }
-button:focus-visible, a:focus-visible, input:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, .backtest-table-wrap:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -55,6 +55,21 @@ h1 { font-size: clamp(27px, 4vw, 38px); line-height: 1.18; font-weight: 780; let
 .mint { background: #219975; }
 .coral { background: #d56177; }
 .records { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: clip; }
+.backtest-panel { margin-bottom: 20px; }
+.backtest-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 15px 17px; }
+.backtest-header h2 { font-size: 18px; }
+.backtest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--quiet); font-size: 13px; }
+.backtest-actions select { max-width: 100%; min-height: 38px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; }
+.backtest-message, .backtest-meta { padding: 0 17px 12px; color: var(--quiet); font-size: 13px; line-height: 1.5; }
+.backtest-message.error { color: var(--red); }
+.backtest-footnote { padding-top: 12px; }
+.backtest-table-wrap { overflow-x: auto; }
+.backtest-table-wrap table { min-width: 520px; }
+.backtest-table-wrap tbody th { position: static; background: transparent; color: var(--ink); font-size: 13px; }
+.backtest-score-cell { min-width: 112px; }
+.model-score { display: block; white-space: nowrap; color: var(--accent); font-size: 12px; }
+.model-score + .model-score { margin-top: 4px; }
+.muted-score { color: var(--quiet); }
 .filters { min-height: 73px; display: flex; align-items: center; flex-wrap: wrap; gap: 13px 19px; padding: 15px 17px; }
 .modes { display: inline-flex; flex: none; gap: 2px; margin: 0; padding: 3px; border: 0; background: #f0eff7; border-radius: 9px; }
 .modes label { cursor: pointer; }
@@ -120,6 +135,10 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px
 .import-result dd { margin: 0; font-weight: 700; }
 .detail-dialog { width: min(570px, calc(100% - 32px)); }
 .detail-meta { color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 17px; }
+.detail-backtest { margin-bottom: 16px; padding: 12px; background: #f6f6fb; border-radius: 9px; }
+.backtest-detail-grid { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 13px; }
+.backtest-detail-grid dt { color: var(--quiet); }
+.backtest-detail-grid dd { margin: 0; font-variant-numeric: tabular-nums; }
 .detail-dialog h3 { font-size: 13px; margin-bottom: 7px; }
 .detail-dialog pre { margin: 0; padding: 15px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f6fb; border-radius: 9px; font: 13px/1.65 ui-monospace, monospace; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -133,6 +152,7 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px
   #rows td { display: block; grid-column: span 3; min-width: 0; padding: 0; border: 0; text-align: left; }
   #rows .timestamp { grid-column: span 4; }
   #rows .symbol { grid-column: span 9; font-size: 14px; }
+  #rows .backtest-score-cell { grid-column: span 6; min-width: 0; }
   #rows .detail-cell { grid-row: 1; grid-column: 14 / -1; text-align: right; }
   .cell-label { display: block; margin-bottom: 3px; color: var(--quiet); font-size: 11px; font-weight: 550; }
 }
@@ -155,6 +175,11 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px
   #rows tr { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 12px; }
   #rows td, #rows .timestamp { grid-column: span 2; }
   #rows .symbol { grid-column: span 3; }
+  #rows .backtest-score-cell { grid-column: span 4; }
   #rows .detail-cell { grid-column: 6 / -1; }
   .pagination { flex-wrap: wrap; padding: 12px; }
+  .backtest-table-wrap table { min-width: 0; }
+  .backtest-table-wrap th, .backtest-table-wrap td { padding: 8px 6px; font-size: 11px; }
+  .backtest-table-wrap tbody th { font-size: 11px; }
+  .backtest-table-wrap td.numeric { white-space: nowrap; }
 }

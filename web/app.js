@@ -5,6 +5,23 @@ const score = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 2,
   useGrouping: false,
 });
+const probability = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
+const signedAmount = new Intl.NumberFormat("zh-CN", { signDisplay: "exceptZero", maximumFractionDigits: 2 });
+const runTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short", hour12: false,
+});
+const signalTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hour12: false,
+});
+const modelNames = { klines: "K 线版", positioning: "K 线＋大户版" };
+const replayStates = {
+  settled: "已结算", no_fill: "未成交", repeat_within_hour: "60 分钟内重复信号",
+  ambiguous_bar: "触价顺序不明", invalid_market: "无可用合约",
+  market_gap: "行情缺失", market_unavailable: "行情待补", pending: "观察未结束",
+  invalid_signal: "信号无效", contract_adjustment: "合约调整待核对",
+};
+const splitNames = { train: "训练集", validation: "校准集", test: "独立测试集", purged: "跨阶段剔除" };
+const exitNames = { tp1: "第一档止盈", tp2: "第二档止盈", tp3: "第三档止盈", stop: "止损", expiry: "持仓到期" };
 const filter = byId("filter");
 const singleDay = byId("date");
 const startDate = byId("start-date");
@@ -24,6 +41,8 @@ const importResult = byId("import-result");
 let activeQuery = { page_size: pageSize.valueAsNumber };
 let activePage = 1;
 let controller;
+let backtests = [];
+let selectedBacktest;
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
@@ -48,11 +67,98 @@ async function fetchJSON(url, options) {
   return data;
 }
 
+function percent(value) {
+  return Number.isFinite(value) ? probability.format(value) : "—";
+}
+
+function setBacktestStatus(text, isError = false) {
+  const status = byId("backtest-status");
+  status.textContent = text;
+  status.hidden = !text;
+  status.classList.toggle("error", isError);
+}
+
+async function loadBacktests() {
+  try {
+    ({ items: backtests } = await fetchJSON("/api/backtests"));
+    if (!backtests.length) {
+      setBacktestStatus("暂无回测批次。训练完成后，结果会显示在这里。");
+      return;
+    }
+    byId("backtest-run").replaceChildren(...backtests.map((run) => {
+      const option = node("option", runTime.format(run.created_at * 1000) + " · " + run.id.slice(0, 8));
+      option.value = run.id;
+      return option;
+    }));
+    selectBacktest(backtests[0]);
+    byId("backtest-actions").hidden = false;
+    setBacktestStatus("");
+  } catch (error) {
+    setBacktestStatus("回测结果读取失败。刷新页面可重试。", true);
+  }
+}
+
+function selectBacktest(run) {
+  selectedBacktest = run;
+  const { settings, report } = run;
+  const modelEntries = Object.entries(modelNames).filter(([key]) => report.variants?.[key]);
+  const paired = modelEntries.length > 1 && modelEntries.every(([key]) => report.variants[key].matched_test);
+  const rows = [];
+  let samples = 0;
+  for (const [key, name] of modelEntries) {
+    const metrics = report.variants[key][paired ? "matched_test" : "test"];
+    if (!samples) {
+      samples = metrics.samples;
+      rows.push(backtestMetricRow("全部跟单", metrics.all_follow));
+    }
+    rows.push(
+      backtestMetricRow(name + " · 只做高分单", metrics.high_scores_only),
+      backtestMetricRow(name + " · 按分数调仓", metrics.score_sizing),
+    );
+  }
+  byId("backtest-rows").replaceChildren(...rows);
+  const testStart = (report.test_start || "").slice(0, 10);
+  byId("backtest-period").textContent = [
+    testStart ? "测试期 " + testStart + " 至 " + settings.end_date : "",
+    (paired ? "共同测试样本 " : "测试样本 ") + number.format(samples) + " 笔",
+    "本批次回放 " + number.format(report.signal_count) + " 笔",
+  ].filter(Boolean).join(" · ");
+  byId("backtest-coverage").textContent = [
+    "胜率按已结算单的扣成本后净收益为正计算",
+    modelEntries.map(([key, name]) => {
+      const reference = report.reference_score_counts?.[key];
+      return name + "测试评分 " + number.format(report.variants[key].test.samples) + " 笔"
+        + (reference ? "、历史参考分 " + number.format(reference) + " 笔" : "");
+    }).join(" / "),
+    settings.entry_minutes ? "入场有效期 " + settings.entry_minutes + " 分钟，"
+      + (settings.hold_minutes ? "持仓上限 " + settings.hold_minutes + " 分钟" : "持仓按止盈或止损结束") : "",
+    "名义仓位 " + number.format(settings.high_notional_u) + " / " + number.format(settings.low_notional_u) + " U",
+    "单边手续费 " + settings.fee_bps + " bps，滑点 " + settings.slippage_bps + " bps",
+    "60 分钟内重复信号 " + number.format(report.replay_status_counts?.repeat_within_hour || 0) + " 笔",
+  ].filter(Boolean).join(" · ");
+  byId("view-test-signals").disabled = !testStart || !settings.end_date;
+  byId("backtest-score-header").hidden = false;
+  byId("backtest-report").hidden = false;
+}
+
+function backtestMetricRow(label, stats) {
+  const row = node("tr");
+  const name = node("th", label);
+  name.scope = "row";
+  const pnlClass = stats.net_pnl_u > 0 ? "numeric long" : stats.net_pnl_u < 0 ? "numeric short" : "numeric";
+  row.append(name, node("td", number.format(stats.trades), "numeric"),
+    node("td", percent(stats.win_rate), "numeric"),
+    node("td", signedAmount.format(stats.net_pnl_u) + " U", pnlClass),
+    node("td", score.format(stats.realized_max_drawdown_u) + " U", "numeric"));
+  return row;
+}
+
 async function load(page = 1) {
   controller?.abort();
   const request = new AbortController();
   controller = request;
   const params = new URLSearchParams({ ...activeQuery, page });
+  if (selectedBacktest) params.set("backtest_run_id", selectedBacktest.id);
   table.setAttribute("aria-busy", "true");
   byId("previous").disabled = true;
   byId("next").disabled = true;
@@ -158,13 +264,23 @@ function renderRow(item) {
   row.append(
     labeledCell("序列评分", score.format(item.xuliezhuangtai_score)),
     labeledCell("技术评分", score.format(item.jishupingji_score)),
-    labeledCell("AI 评分", item.ai_score),
+    labeledCell("录入 AI 分", item.ai_score),
   );
+  if (selectedBacktest) row.append(backtestScoreCell(item.backtest));
 
   const result = labeledCell("结果", "", "result-cell");
   const chips = node("div", "", "chips");
-  if (item.is_tp1 || item.is_tp2 || item.is_tp3) chips.append(node("span", "止盈", "chip profit"));
-  if (item.is_fail === 1) chips.append(node("span", "止损", "chip loss"));
+  if (item.is_tp1 || item.is_tp2 || item.is_tp3) chips.append(node("span", "群报止盈", "chip profit"));
+  const hitTarget = item.backtest?.exits?.some((exit) => exit.event?.startsWith("tp"));
+  if (item.backtest?.stop_hit === true) {
+    chips.append(node("span", hitTarget ? "回测止盈后止损" : "回测止损", "chip loss"));
+  } else if (item.is_fail === 1) chips.append(node("span", "已记止损", "chip loss"));
+  if (item.backtest?.status === "settled" && hitTarget && !item.backtest.stop_hit) {
+    chips.append(node("span", "回测触达止盈", "chip profit"));
+  }
+  if (item.backtest && item.backtest.status !== "settled") {
+    chips.append(node("span", replayStates[item.backtest.status] || item.backtest.status, "chip"));
+  }
   if (item.is_cancle === 1) chips.append(node("span", "已取消", "chip cancel"));
   if (!chips.hasChildNodes()) chips.append(node("span", "—", "chip"));
   result.append(chips);
@@ -180,6 +296,27 @@ function renderRow(item) {
   return row;
 }
 
+function backtestScoreCell(backtest) {
+  const cell = labeledCell("模型净赚概率", "", "numeric backtest-score-cell");
+  for (const [key, name] of Object.entries(modelNames)) {
+    const test = backtest?.scores?.[key];
+    const reference = backtest?.reference_scores?.[key];
+    if (Number.isFinite(test)) cell.append(node("span", name + " " + percent(test), "model-score"));
+    else if (Number.isFinite(reference)) {
+      cell.append(node("span", name + " " + percent(reference) + "（参考）", "model-score muted-score"));
+    }
+  }
+  if (!cell.querySelector(".model-score")) {
+    const reason = !backtest ? "未纳入批次" : backtest.status === "invalid_market" ? "无可用合约" : "缺少评分特征";
+    cell.append(node("span", reason, "muted-score"));
+  }
+  return cell;
+}
+
+function formatTime(timestamp) {
+  return Number.isFinite(timestamp) && timestamp > 0 ? signalTime.format(timestamp) : "—";
+}
+
 function showDetails(item) {
   byId("detail-name").textContent = item.gp_name || "策略详情";
   byId("detail-meta").textContent = [
@@ -187,9 +324,68 @@ function showDetails(item) {
     "消息 ID " + item.messsage_id,
     "记录 ID " + item.id,
   ].join("  ·  ");
+  const backtest = byId("detail-backtest");
+  backtest.replaceChildren();
+  backtest.hidden = !item.backtest;
+  if (item.backtest) {
+    const result = item.backtest;
+    const stats = node("dl", "", "backtest-detail-grid");
+    const entries = [
+      ["回放状态", replayStates[result.status] || result.status],
+      ["回测止损", result.stop_hit === true ? "已触发" : result.stop_hit === false ? "未触发" : "—"],
+      ["样本阶段", splitNames[result.split] || "—"],
+      ["模拟净收益率", percent(result.net_return)],
+    ];
+    for (const [key, name] of Object.entries(modelNames)) {
+      const test = result.scores?.[key];
+      const reference = result.reference_scores?.[key];
+      if (Number.isFinite(test)) entries.push([name + "测试净赚概率", percent(test)]);
+      else if (Number.isFinite(reference)) entries.push([name + "历史参考分", percent(reference)]);
+    }
+    if (result.original_signal_ms) entries.push(["原发单时间", formatTime(result.original_signal_ms)]);
+    if (result.available_ms > result.original_signal_ms) {
+      entries.push(["策略版本可用时间", formatTime(result.available_ms)]);
+    }
+    if (Array.isArray(result.exits) && result.available_ms > 0) {
+      const replayStart = Math.ceil(result.available_ms / 60000) * 60000;
+      entries.push(["1 分钟回放起点", formatTime(replayStart)]);
+      const entryMinutes = selectedBacktest?.settings.entry_minutes;
+      if (entryMinutes) entries.push(["入场有效期截止", formatTime(replayStart + entryMinutes * 60000)]);
+      if (result.entry_ms != null) entries.push(["模拟入场", formatTime(result.entry_ms)]);
+      if (result.status === "contract_adjustment") entries.push(["合约调整时间", formatTime(result.outcome_known_ms)]);
+      for (const exit of result.exits) {
+        entries.push([exitNames[exit.event] || exit.event,
+          formatTime(exit.known_ms) + " · " + price(exit.price)]);
+      }
+    }
+    if (result.first_signal_id != null) {
+      entries.push(["同窗口首单 ID", result.first_signal_id]);
+      if (result.direction_conflict) entries.push(["方向", "与首单相反"]);
+    }
+    for (const [label, value] of entries) stats.append(node("dt", label), node("dd", value));
+    backtest.append(node("h3", "回测详情"), stats);
+  }
   byId("detail-text").textContent = messageText(item.messages) || "暂无消息内容。";
   byId("detail-dialog").showModal();
 }
+
+byId("backtest-run").addEventListener("change", (event) => {
+  const run = backtests.find((item) => item.id === event.target.value);
+  if (run) {
+    selectBacktest(run);
+    load(activePage);
+  }
+});
+byId("view-test-signals").addEventListener("click", () => {
+  if (!pageSize.reportValidity() || !selectedBacktest) return;
+  filter.elements.mode.value = "range";
+  syncDateMode();
+  startDate.value = selectedBacktest.report.test_start.slice(0, 10);
+  endDate.value = selectedBacktest.settings.end_date;
+  activeQuery = { start_date: startDate.value, end_date: endDate.value, page_size: pageSize.valueAsNumber };
+  load();
+  filter.scrollIntoView({ block: "start" });
+});
 
 filter.addEventListener("change", (event) => {
   if (event.target.name === "mode") syncDateMode();
@@ -275,4 +471,4 @@ importForm.addEventListener("submit", async (event) => {
   }
 });
 
-load();
+loadBacktests().then(() => load());

@@ -1,9 +1,13 @@
+import io
 import unittest
+from contextlib import redirect_stderr
+from dataclasses import replace
 from datetime import datetime
+from unittest.mock import patch
 
-from .market import DAY, HOUR, MINUTE
-from .model import split_rows
-from .strategy import ReplayRules, SHANGHAI, Signal, closed_candles, positioning_features, replay
+from .market import ApiError, DAY, HOUR, MINUTE, Market
+from .model import split_rows, train_models
+from .strategy import CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal, closed_candles, hourly_feature_start, positioning_features, replay, signal_sequence
 
 
 class MarketFixture:
@@ -18,6 +22,9 @@ class MarketFixture:
 
     def ratios(self, start, end):
         return self.bars
+
+    def candle_unavailable(self, interval, timestamp):
+        return False
 
 
 class StrategyTest(unittest.TestCase):
@@ -39,6 +46,9 @@ class StrategyTest(unittest.TestCase):
         self.assertAlmostEqual(vector["account_change_15m"], 0.6931471805599453)
         self.assertAlmostEqual(vector["position_change_15m"], 0)
 
+    def test_hourly_feature_start_includes_oldest_bar_for_non_hourly_signal(self):
+        self.assertEqual(hourly_feature_start(30 * HOUR + MINUTE), 5 * HOUR)
+
     def test_partial_profit_followed_by_stop(self):
         market = MarketFixture({
             0: (1, 1, 1, 1, 0),
@@ -49,15 +59,113 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(status, "settled")
         self.assertAlmostEqual(net, 0)
         self.assertEqual([row["event"] for row in detail["exits"]], ["tp1", "stop"])
+        self.assertIs(detail["stop_hit"], True)
         self.assertEqual(detail["entry_ms"], MINUTE)
         self.assertEqual(detail["outcome_known_ms"], 3 * MINUTE - 1)
 
     def test_unknown_intrabar_order_and_incomplete_replay(self):
         both = MarketFixture({MINUTE: (100, 103, 97, 101, 10)})
         waiting = MarketFixture({MINUTE: (101, 102, 100.5, 101, 10)}, as_of_ms=2 * MINUTE)
-        self.assertEqual(replay(self.signal, both, self.rules)[:2], ("ambiguous_bar", None))
+        status, net, detail = replay(self.signal, both, self.rules)
+        self.assertEqual((status, net), ("ambiguous_bar", None))
+        self.assertIsNone(detail["stop_hit"])
         self.assertEqual(replay(self.signal, waiting, self.rules)[:2], ("pending", None))
         self.assertEqual(replay(self.signal, MarketFixture({}), self.rules)[:2], ("market_gap", None))
+
+    def test_all_targets_close_without_stop(self):
+        market = MarketFixture({MINUTE: (100, 105, 99, 104, 10)})
+        status, _, detail = replay(self.signal, market, self.rules)
+        self.assertEqual(status, "settled")
+        self.assertIs(detail["stop_hit"], False)
+
+    def test_unlimited_hold_checks_hourly_and_resolves_a_stop_after_two_days(self):
+        trigger_hour = 2 * DAY
+        trigger = trigger_hour + 5 * MINUTE
+        neutral = (100, 101, 99, 100, 10)
+        stop_bar = (100, 101, 97, 99, 10)
+
+        class LongHoldMarket(MarketFixture):
+            def __init__(self):
+                super().__init__({}, as_of_ms=trigger_hour + HOUR)
+                self.minute_starts = []
+
+            def candles(self, interval, start, end):
+                if interval == "1h":
+                    return {start: stop_bar if start == trigger_hour else neutral}
+                self.minute_starts.append(start)
+                return {stamp: stop_bar if stamp == trigger else neutral
+                        for stamp in range(start, end, MINUTE)}
+
+        market = LongHoldMarket()
+        status, _, detail = replay(replace(self.signal, available_ms=0), market, ReplayRules())
+        self.assertEqual(status, "settled")
+        self.assertEqual(detail["exits"][0]["known_ms"], trigger + MINUTE - 1)
+        self.assertIs(detail["stop_hit"], True)
+        self.assertEqual(market.minute_starts, [0, trigger_hour])
+
+    def test_position_is_pending_when_available_prices_end_before_any_exit(self):
+        neutral = (100, 101, 99, 100, 10)
+        market = MarketFixture({MINUTE: neutral, 2 * MINUTE: neutral}, as_of_ms=3 * MINUTE)
+        status, net, detail = replay(self.signal, market, ReplayRules())
+        self.assertEqual((status, net), ("pending", None))
+        self.assertEqual(detail["entry_ms"], MINUTE)
+        self.assertIsNone(detail["stop_hit"])
+
+    def test_contract_adjustment_is_not_booked_as_a_profitable_exit(self):
+        adjustment = ContractAdjustment(starts_ms=2 * MINUTE, resumes_ms=4 * MINUTE)
+        market = MarketFixture({
+            MINUTE: (100, 101, 99, 100, 10),
+            4 * MINUTE: (800, 801, 799, 800, 10),
+        })
+        with patch.dict(CONTRACT_ADJUSTMENTS, {"BTCUSDT": (adjustment,)}):
+            status, net, detail = replay(self.signal, market, ReplayRules())
+        self.assertEqual((status, net), ("contract_adjustment", None))
+        self.assertEqual(detail["outcome_known_ms"], adjustment.starts_ms)
+        self.assertEqual(detail["exits"], [])
+
+    def test_cooldown_is_measured_from_first_accepted_signal(self):
+        second = replace(self.signal, id=2, original_ms=35 * MINUTE, side=-1)
+        third = replace(self.signal, id=3, original_ms=HOUR)
+        self.assertEqual(list(signal_sequence([third, second, self.signal])),
+                         [(self.signal, None), (second, self.signal), (third, None)])
+
+    def test_timeout_is_not_labeled_as_loss_or_nonfill(self):
+        class UnavailableMarket(MarketFixture):
+            def candle_unavailable(self, interval, timestamp):
+                return True
+
+        self.assertEqual(replay(self.signal, UnavailableMarket({}), self.rules)[:2],
+                         ("market_unavailable", None))
+
+    def test_timed_out_chunk_does_not_prevent_the_next_chunk_from_caching(self):
+        class ClientFixture:
+            def __init__(self):
+                self.cached = []
+
+            def get_blob(self, path):
+                raise ApiError(404, "无缓存")
+
+            def limit_klines(self, count):
+                pass
+
+            def json(self, path, query):
+                stamp = query["start_time"]
+                if stamp == 0:
+                    raise ApiError(504, "超时")
+                return {"items": [{"open_time": stamp, "close_time": stamp + MINUTE - 1,
+                                   "open": "100", "high": "101", "low": "99",
+                                   "close": "100", "quote_volume": "5000"}]}
+
+            def put(self, path, payload, content_type):
+                self.cached.append(path)
+
+        client = ClientFixture()
+        market = Market(client, "BTCUSDT", DAY + MINUTE)
+        with redirect_stderr(io.StringIO()):
+            bars = market.candles("1m", 0, 8 * HOUR + MINUTE)
+        self.assertEqual(list(bars), [8 * HOUR])
+        self.assertTrue(market.candle_unavailable("1m", 0))
+        self.assertEqual(client.cached, [f"/api/ml/cache/kline-1m/BTCUSDT/{8 * HOUR}"])
 
     def test_outcome_crossing_validation_boundary_is_not_trained(self):
         start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
@@ -71,6 +179,26 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(len(separated["train"]), 2)
         self.assertEqual(report["eligible_counts"]["purged"], 1)
         self.assertEqual(rows[2]["detail"]["split"], "purged")
+
+    def test_reference_scores_do_not_enter_independent_test_metrics(self):
+        start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
+        rows = []
+        for day in range(10):
+            for index in range(20):
+                stamp = start + day * DAY + index * MINUTE
+                rows.append({"signal_ms": stamp, "status": "settled",
+                             "net_return": 0.1 if index % 2 else -0.1,
+                             "detail": {"features": dict.fromkeys(FEATURES, index), "outcome_known_ms": stamp}})
+        unfilled = {"signal_ms": start, "status": "no_fill", "net_return": None,
+                    "detail": {"features": dict.fromkeys(FEATURES, 1)}}
+        rows.append(unfilled)
+        settings = {"positioning": False, "target_coverage": .5, "size_threshold": .5,
+                    "high_notional_u": 25, "low_notional_u": 12}
+        _, report = train_models(rows, settings)
+        self.assertEqual(report["variants"]["klines"]["test"]["samples"], 40)
+        self.assertEqual(report["reference_score_counts"]["klines"], 161)
+        self.assertIn("klines", unfilled["detail"]["reference_scores"])
+        self.assertNotIn("scores", unfilled["detail"])
 
 
 if __name__ == "__main__":
