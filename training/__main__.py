@@ -16,7 +16,7 @@ import sklearn
 
 from .market import Client, Market
 from .model import predict, train_models
-from .strategy import ReplayRules, SHANGHAI, Signal, features, hourly_feature_start, positioning_features, replay, signal_sequence
+from .strategy import RATIO_FEATURES, ReplayRules, SHANGHAI, Signal, features, hourly_feature_start, positioning_features, replay, signal_sequence
 
 
 def read_signals(client, start, end):
@@ -29,24 +29,36 @@ def read_signals(client, start, end):
 def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, btc, use_positioning):
     market = Market(client, symbol, as_of_ms, use_kline_archive=True)
     rows = []
-    for signal, first in signal_sequence(signals):
+    sequence = list(signal_sequence(signals))
+    opposing = {}
+    for signal, first in sequence:
+        if (first is not None and signal.side != first.side and signal.strategy_type and first.strategy_type
+                and signal.strategy_type != first.strategy_type):
+            opposing[first.id] = min(opposing.get(first.id, signal.available_ms), signal.available_ms)
+    for signal, first in sequence:
         if signal.original_ms < start_ms:
             continue
         detail = {"original_signal_ms": signal.original_ms, "side": signal.side, "limit": signal.entry,
-                  "stop": signal.stop, "targets": signal.targets, "reported": signal.reported}
+                  "stop": signal.stop, "targets": signal.targets, "reported": signal.reported,
+                  "strategy_type": signal.strategy_type,
+                  "channel_format": signal.channel["format"],
+                  "channel_model_pass": signal.channel["reported_model"],
+                  "channel_rule_pass": signal.channel["reported_rule"]}
         row = {"signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms, "detail": detail}
         vector = features(signal, market, btc)
         if vector and use_positioning:
             extra = positioning_features(market, signal.available_ms)
             if extra:
                 vector.update(extra)
+        if vector:
+            vector.update(signal.channel["features"])
         detail["features"] = vector
         if first is not None:
             detail.update({"first_signal_id": first.id, "gap_ms": signal.original_ms - first.original_ms,
                            "direction_conflict": signal.side != first.side})
             rows.append({**row, "status": "repeat_within_hour", "net_return": None})
             continue
-        status, net, result = replay(signal, market, rules)
+        status, net, result = replay(signal, market, rules, opposing.get(signal.id))
         detail.update(result)
         rows.append({**row, "status": status, "net_return": net})
     return rows, list(market.failures.values())
@@ -101,7 +113,8 @@ def train(client, args):
         "end_date": args.end.isoformat(), "as_of_ms": as_of_ms, "positioning": args.positioning,
         "target_coverage": args.target_coverage, "size_threshold": args.size_threshold,
         "high_notional_u": args.high_notional, "low_notional_u": args.low_notional,
-        "sklearn_version": sklearn.__version__, "implementation_version": 7,
+        "sklearn_version": sklearn.__version__, "implementation_version": 8,
+        "channel_features": True, "take_profit_plan": "channel_tp1_breakeven",
         "same_symbol_cooldown_minutes": 60, "historical_klines": "binance_archive_with_go_api_fallback",
     }
     models, report = train_models(rows, settings)
@@ -110,6 +123,8 @@ def train(client, args):
         "replay_status_counts": dict(Counter(row["status"] for row in rows)),
         "market_request_failures": sorted(market_failures, key=lambda x: (x["symbol"], x["series"], x["start_ms"])),
         "repeat_direction_conflicts": sum(row["detail"].get("direction_conflict", False) for row in rows),
+        "strategy_type_counts": dict(Counter(row["detail"].get("strategy_type") or "unknown" for row in rows)),
+        "channel_format_counts": dict(Counter(row["detail"].get("channel_format") or "unknown" for row in rows)),
         "settled_without_features": sum(row["status"] == "settled" and not row["detail"]["features"] for row in rows),
         "reported_cancellations": sum(signal.reported["is_cancle"] == 1
                                       for group in grouped.values() for signal in group),
@@ -150,11 +165,12 @@ def score(client, args):
     vector = features(signal, market, btc)
     if not vector:
         raise RuntimeError("缺少信号发出前的完整 K 线")
-    if args.variant == "positioning":
+    if any(name in RATIO_FEATURES for name in bundle["features"]):
         extra = positioning_features(market, signal.available_ms)
         if extra is None:
             raise RuntimeError("缺少信号发出前的大户指标，可指定 --variant klines")
         vector.update(extra)
+    vector.update(signal.channel["features"])
     probability = float(predict(bundle, [[vector[name] for name in bundle["features"]]])[0])
     return {"run_id": run_id, "signal_id": signal.id, "symbol": signal.symbol, "variant": args.variant,
             "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": bundle["high_only_cutoff"]}
@@ -182,7 +198,7 @@ def parser():
     single.add_argument("--date", type=date.fromisoformat, default=datetime.now(SHANGHAI).date())
     single.add_argument("--signal-id", type=int, required=True)
     single.add_argument("--run-id", type=uuid.UUID, required=True)
-    single.add_argument("--variant", choices=("klines", "positioning"), default="klines")
+    single.add_argument("--variant", choices=("klines", "positioning", "channel"), default="klines")
     return commands
 
 

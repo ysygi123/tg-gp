@@ -48,9 +48,10 @@ export GP_API_URL=http://127.0.0.1:8082
 RUN_ID="$(curl -fsS "$GP_API_URL/api/backtests" | .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["items"][0]["id"])')"
 .venv/bin/python -m training score --run-id "$RUN_ID" --date 2026-11-30 --signal-id 2513
 .venv/bin/python -m training score --run-id "$RUN_ID" --date 2026-11-30 --signal-id 2513 --variant positioning
+.venv/bin/python -m training score --run-id "$RUN_ID" --date 2026-11-30 --signal-id 2513 --variant channel
 ~~~
 
-`score` 输出 `0` 到 `1` 的模拟盈利概率。历史列表的「独立测试」分用于评估回测表现，「参考」分由该批次训练好的模型回看其他可打分的单，可能来自训练集或校准集。
+`score` 输出 `0` 到 `1` 的模拟盈利概率。`channel` 使用包含群单原文特征的模型，需要选中含此模型的批次。历史列表的「独立测试」分用于评估回测表现，「参考」分由该批次训练好的模型回看其他可打分的单，可能来自训练集或校准集。
 
 ## 查询某日的历史回放
 

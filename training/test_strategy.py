@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import datetime
 from unittest.mock import patch
 
+from .channel import parse_channel
 from .market import ApiError, DAY, HOUR, MINUTE, Market
 from .model import split_rows, train_models
 from .strategy import CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal, closed_candles, hourly_feature_start, positioning_features, replay, signal_sequence
@@ -62,6 +63,46 @@ class StrategyTest(unittest.TestCase):
         self.assertIs(detail["stop_hit"], True)
         self.assertEqual(detail["entry_ms"], MINUTE)
         self.assertEqual(detail["outcome_known_ms"], 3 * MINUTE - 1)
+
+    def test_tp1_share_moves_original_stop_to_breakeven_by_strategy(self):
+        market = MarketFixture({
+            MINUTE: (100, 101, 99, 101, 10),
+            2 * MINUTE: (102, 103, 101, 101, 10),
+            3 * MINUTE: (101, 102, 99, 99, 10),
+        })
+        for kind, share in (("range", .6), ("trend", .5)):
+            with self.subTest(kind=kind):
+                signal = replace(self.signal, channel={"kind": kind})
+                status, net, detail = replay(signal, market, self.rules)
+                self.assertEqual(status, "settled")
+                self.assertAlmostEqual(net, .02 * share)
+                self.assertEqual([item["event"] for item in detail["exits"]], ["tp1", "breakeven"])
+                self.assertAlmostEqual(detail["exits"][0]["fraction"], share)
+                self.assertFalse(detail["stop_hit"])
+
+    def test_opposing_strategy_cancels_only_entries_that_have_not_filled(self):
+        market = MarketFixture({
+            MINUTE: (101, 102, 100.5, 101, 10),
+            2 * MINUTE: (101, 102, 99, 101, 10),
+        })
+        status, net, detail = replay(self.signal, market, self.rules, opposing_at=2 * MINUTE)
+        self.assertEqual((status, net, detail["entry_ms"]), ("opposing_signal", None, None))
+
+    def test_channel_formats_use_content_and_leave_new_fields_missing_in_old_text(self):
+        base = ("🔴做空BTCUSDT.P\n4H | 准备: ✓8↓ | 引导: 8\n"
+                "1W ｜ 准备: ✓★6↑ ｜ 引导: 6\n偏空分歧｜偏空｜轻转强｜评分-0.21\n震荡策略\n"
+                "规则通过（1/2）\n模型通过(3/4)\n")
+        old = parse_channel({"text": base + "低波动 · 短期波动明显收敛"}, -1, -4, -.21, 2)
+        modern = parse_channel({"text": [{"text": base}, "大户空头强重仓↓人均1.71\n"
+            "空头超高拥挤Z-2.1\n活跃0.55x｜成交量0.83x"]}, -1, -4, -.21, 2)
+        self.assertEqual((old["format"], modern["format"]), ("legacy_volatility", "december_position"))
+        self.assertEqual(modern["kind"], "range")
+        self.assertEqual(modern["features"]["arrow_4h"], 1)
+        self.assertEqual(modern["features"]["arrow_1w"], -1)
+        self.assertIsNone(old["features"]["channel_whale_per_account"])
+        self.assertEqual(modern["features"]["channel_whale_per_account"], 1.71)
+        self.assertEqual(modern["features"]["channel_crowding_z_with_side"], 2.1)
+        self.assertEqual(modern["reported_model"], {"passed": 3, "total": 4})
 
     def test_unknown_intrabar_order_and_incomplete_replay(self):
         both = MarketFixture({MINUTE: (100, 103, 97, 101, 10)})

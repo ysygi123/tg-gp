@@ -10,6 +10,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from threadpoolctl import threadpool_limits
 
+from .channel import CHANNEL_FEATURES
 from .strategy import FEATURES, RATIO_FEATURES, SHANGHAI
 
 
@@ -113,6 +114,37 @@ def evaluate(rows, scores, cutoff, threshold, high, low):
     }
 
 
+def by_strategy(rows, scores, cutoff, high):
+    result = {}
+    for kind in ("range", "trend"):
+        pairs = [(row, probability) for row, probability in zip(rows, scores)
+                 if row["detail"].get("strategy_type") == kind]
+        if pairs:
+            records, probabilities = zip(*pairs)
+            result[kind] = {
+                "all_follow": strategy_stats(records, [high] * len(records)),
+                "high_scores_only": strategy_stats(records, [high if p >= cutoff else 0 for p in probabilities]),
+            }
+    return result
+
+
+def channel_rule_stats(rows, notional):
+    result = {}
+    for name, candidates in [("all", rows)] + [
+        (kind, [row for row in rows if row["detail"].get("strategy_type") == kind])
+        for kind in ("range", "trend")
+    ]:
+        either, both = [], []
+        for row in candidates:
+            vector = row["detail"]["features"]
+            passed = (vector.get("sequence_rule") == 1, vector.get("technical_rule") == 1)
+            either.append(notional if any(passed) else 0)
+            both.append(notional if all(passed) else 0)
+        result[name] = {"either": strategy_stats(candidates, either),
+                        "both": strategy_stats(candidates, both)}
+    return result
+
+
 def train_models(rows, settings):
     full, report = split_rows(rows)
     if not enough(full):
@@ -130,12 +162,19 @@ def train_models(rows, settings):
     variants = {"klines": FEATURES}
     if compare_ratios:
         variants["positioning"] = (*FEATURES, *RATIO_FEATURES)
+    if settings.get("channel_features"):
+        report["channel_rules"] = channel_rule_stats(train_data["test"], settings["high_notional_u"])
+        observed = tuple(name for name in CHANNEL_FEATURES
+                         if any(row["detail"]["features"].get(name) is not None for row in train_data["train"]))
+        if observed:
+            variants["channel"] = (*variants.get("positioning", FEATURES), *observed)
+            report["channel_fields_without_training_samples"] = sorted(set(CHANNEL_FEATURES) - set(observed))
     for variant, names in variants.items():
         bundle = fit(train_data["train"], train_data["validation"], names)
         cutoff = float(np.quantile(predict(bundle, matrix(train_data["validation"], names)),
                                    1 - settings["target_coverage"]))
         bundle["high_only_cutoff"] = cutoff
-        scored = full["test"] if variant == "klines" else matched["test"]
+        scored = full["test"] if variant == "klines" else train_data["test"]
         scores = predict(bundle, matrix(scored, names))
         for row, score in zip(scored, scores):
             row["detail"].setdefault("scores", {})[variant] = float(score)
@@ -157,6 +196,9 @@ def train_models(rows, settings):
         if compare_ratios:
             common_scores = [row["detail"]["scores"][variant] for row in matched["test"]]
             metrics["matched_test"] = evaluate(matched["test"], common_scores, *args)
+        if settings.get("channel_features"):
+            metrics["by_strategy"] = by_strategy(train_data["test"],
+                [row["detail"]["scores"][variant] for row in train_data["test"]], cutoff, settings["high_notional_u"])
         report["variants"][variant] = metrics
 
         buffer = io.BytesIO()

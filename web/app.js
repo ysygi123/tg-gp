@@ -13,15 +13,19 @@ const runTime = new Intl.DateTimeFormat("zh-CN", {
 const signalTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hour12: false,
 });
-const modelNames = { klines: "K 线版", positioning: "K 线＋大户版" };
+const modelNames = { klines: "K 线版", positioning: "K 线＋大户版", channel: "群单特征版" };
 const replayStates = {
   settled: "已结算", no_fill: "未成交", repeat_within_hour: "60 分钟内重复信号",
   ambiguous_bar: "触价顺序不明", invalid_market: "无可用合约",
   market_gap: "行情缺失", market_unavailable: "行情待补", pending: "观察未结束",
-  invalid_signal: "信号无效", contract_adjustment: "合约调整待核对",
+  invalid_signal: "信号无效", contract_adjustment: "合约调整待核对", opposing_signal: "反向策略出现，未开仓",
 };
 const splitNames = { train: "训练集", validation: "校准集", test: "独立测试集", purged: "跨阶段剔除" };
-const exitNames = { tp1: "第一档止盈", tp2: "第二档止盈", tp3: "第三档止盈", stop: "止损", expiry: "持仓到期" };
+const exitNames = { tp1: "第一档止盈", tp2: "第二档止盈", tp3: "第三档止盈", stop: "止损",
+  breakeven: "剩余仓位保本退出", expiry: "持仓到期" };
+const strategyNames = { trend: "趋势", range: "震荡" };
+const messageFormatNames = { legacy_volatility: "波动等级与文字描述", atr_volume: "ATR 与成交量比",
+  december_position: "含大户人均仓位", basic: "基础字段" };
 const filter = byId("filter");
 const singleDay = byId("date");
 const startDate = byId("start-date");
@@ -116,6 +120,12 @@ function selectBacktest(run) {
       backtestMetricRow(name + " · 按分数调仓", metrics.score_sizing),
     );
   }
+  const byStrategy = report.variants?.channel?.by_strategy;
+  for (const [key, name] of Object.entries(strategyNames)) {
+    const stats = byStrategy?.[key];
+    if (stats) rows.push(backtestMetricRow(name + " · 全部跟单", stats.all_follow),
+      backtestMetricRow(name + " · 只做群单特征高分单", stats.high_scores_only));
+  }
   byId("backtest-rows").replaceChildren(...rows);
   const testStart = (report.test_start || "").slice(0, 10);
   byId("backtest-period").textContent = [
@@ -193,7 +203,8 @@ function setTableStatus(message, error = false) {
 function renderPage(data) {
   byId("metric-total").textContent = number.format(data.total);
   byId("metric-profit").textContent = number.format(data.take_profit);
-  byId("metric-stop").textContent = number.format(data.stop_loss);
+  byId("metric-stop-label").textContent = data.backtest_stop_loss == null ? "已记录止损" : "本批次回测止损";
+  byId("metric-stop").textContent = number.format(data.backtest_stop_loss ?? data.stop_loss);
   byId("active-period").textContent = data.start_date === data.end_date
     ? data.start_date
     : data.start_date + " 至 " + data.end_date;
@@ -272,10 +283,13 @@ function renderRow(item) {
   const chips = node("div", "", "chips");
   if (item.is_tp1 || item.is_tp2 || item.is_tp3) chips.append(node("span", "群报止盈", "chip profit"));
   const hitTarget = item.backtest?.exits?.some((exit) => exit.event?.startsWith("tp"));
+  const hitBreakeven = item.backtest?.exits?.some((exit) => exit.event === "breakeven");
   if (item.backtest?.stop_hit === true) {
     chips.append(node("span", hitTarget ? "回测止盈后止损" : "回测止损", "chip loss"));
-  } else if (item.is_fail === 1) chips.append(node("span", "已记止损", "chip loss"));
-  if (item.backtest?.status === "settled" && hitTarget && !item.backtest.stop_hit) {
+  } else if (hitBreakeven) {
+    chips.append(node("span", "止盈后保本退出", "chip profit"));
+  } else if (item.is_fail === 1 && !item.backtest) chips.append(node("span", "已记录止损", "chip loss"));
+  if (item.backtest?.status === "settled" && hitTarget && !item.backtest.stop_hit && !hitBreakeven) {
     chips.append(node("span", "回测触达止盈", "chip profit"));
   }
   if (item.backtest && item.backtest.status !== "settled") {
@@ -336,6 +350,8 @@ function showDetails(item) {
       ["样本阶段", splitNames[result.split] || "—"],
       ["模拟净收益率", percent(result.net_return)],
     ];
+    if (messageFormatNames[result.channel_format]) entries.unshift(["消息格式", messageFormatNames[result.channel_format]]);
+    if (strategyNames[result.strategy_type]) entries.unshift(["策略类型", strategyNames[result.strategy_type]]);
     for (const [key, name] of Object.entries(modelNames)) {
       const test = result.scores?.[key];
       const reference = result.reference_scores?.[key];

@@ -36,16 +36,17 @@ type signalRow struct {
 }
 
 type signalPage struct {
-	BacktestRun string      `json:"backtest_run_id,omitempty"`
-	Today       string      `json:"today"`
-	StartDate   string      `json:"start_date"`
-	EndDate     string      `json:"end_date"`
-	Page        int         `json:"page"`
-	PageSize    int         `json:"page_size"`
-	Total       int         `json:"total"`
-	TakeProfit  int         `json:"take_profit"`
-	StopLoss    int         `json:"stop_loss"`
-	Items       []signalRow `json:"items"`
+	BacktestRun      string      `json:"backtest_run_id,omitempty"`
+	BacktestStopLoss *int        `json:"backtest_stop_loss,omitempty"`
+	Today            string      `json:"today"`
+	StartDate        string      `json:"start_date"`
+	EndDate          string      `json:"end_date"`
+	Page             int         `json:"page"`
+	PageSize         int         `json:"page_size"`
+	Total            int         `json:"total"`
+	TakeProfit       int         `json:"take_profit"`
+	StopLoss         int         `json:"stop_loss"`
+	Items            []signalRow `json:"items"`
 }
 
 func dateBounds(query url.Values, today string) (string, string, error) {
@@ -137,6 +138,19 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 		return result, err
 	}
 
+	if result.BacktestRun != "" {
+		var count int
+		err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM ml_backtest_signals b
+			JOIN gp_data g ON g.id = b.signal_id
+			WHERE b.run_id = ? AND g.date BETWEEN ? AND ? AND b.status = 'settled'
+				AND `+backtestStopHitSQL, result.BacktestRun, result.StartDate, result.EndDate).Scan(&count)
+		if err != nil {
+			return result, err
+		}
+		result.BacktestStopLoss = &count
+	}
+
 	query := `
 		SELECT g.id, g.date, g.datetime, g.messsage_id, g.messages, g.gp_name,
 		       g.xuliezhuangtai_score, g.jishupingji_score, g.ai_score,
@@ -151,6 +165,8 @@ func (app *application) querySignals(r *http.Request, result signalPage) (signal
 				ELSE 'false'
 			END AS JSON),
 			'net_return', b.net_return,
+			'strategy_type', JSON_EXTRACT(b.detail, '$.strategy_type'),
+			'channel_format', JSON_EXTRACT(b.detail, '$.channel_format'),
 			'scores', JSON_EXTRACT(b.detail, '$.scores'),
 			'reference_scores', JSON_EXTRACT(b.detail, '$.reference_scores'),
 			'split', JSON_EXTRACT(b.detail, '$.split'),

@@ -100,7 +100,7 @@ type trainingRun struct {
 }
 
 func validTrainingVariant(value string) bool {
-	return value == "klines" || value == "positioning"
+	return value == "klines" || value == "positioning" || value == "channel"
 }
 
 func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) {

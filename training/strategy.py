@@ -7,6 +7,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from .market import HOUR, KLINE_CHUNK_MS, MINUTE, floor
+from .channel import parse_channel
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -51,6 +52,11 @@ class Signal:
     sequence: float
     technical: float
     reported: dict
+    channel: Optional[dict] = None
+
+    @property
+    def strategy_type(self):
+        return self.channel["kind"] if self.channel else None
 
     @classmethod
     def from_api(cls, row):
@@ -82,8 +88,9 @@ class Signal:
         if not SYMBOL.fullmatch(symbol):
             raise ValueError("无效的币安合约标的")
         reported = {key: row[key] for key in ("is_tp1", "is_tp2", "is_tp3", "is_fail", "is_cancle")}
+        channel = parse_channel(message, side, sequence, technical, len(targets))
         return cls(row["id"], symbol, original_ms, available_ms, side, entry, stop,
-                   targets, sequence, technical, reported)
+                   targets, sequence, technical, reported, channel)
 
 
 def closed_candles(market, interval, step, count, as_of):
@@ -166,7 +173,7 @@ def write_exit(events, name, stamp, price, fraction):
     events.append({"event": name, "known_ms": stamp, "price": price, "fraction": fraction})
 
 
-def replay(signal, market, rules):
+def replay(signal, market, rules, opposing_at=None):
     first_bar = floor(signal.available_ms + MINUTE - 1, MINUTE)
     pending_end = first_bar + rules.entry_minutes * MINUTE
     cutoff = floor(market.as_of_ms, MINUTE)
@@ -181,6 +188,11 @@ def replay(signal, market, rules):
     deadline = None
     hit_count = 0
     remaining = len(signal.targets)
+    first_share = {"range": .60, "trend": .50}.get(signal.strategy_type) if remaining > 1 else None
+    fractions = ((first_share,) + ((1 - first_share) / (remaining - 1),) * (remaining - 1)
+                 if first_share is not None else (1 / remaining,) * remaining)
+    active_stop = signal.stop
+    stop_event = "stop"
     direction = signal.side
     status = "no_fill"
     known_ms = None
@@ -190,13 +202,16 @@ def replay(signal, market, rules):
         cursor += MINUTE
         if filled is None and stamp >= pending_end:
             break
+        if filled is None and opposing_at is not None and opposing_at <= stamp:
+            status, known_ms = "opposing_signal", opposing_at
+            break
         # An already open position cannot change during a full hour that stays inside its levels.
         if (filled is not None and stamp % HOUR == 0 and stamp + HOUR <= replay_end
                 and (deadline is None or stamp + HOUR < deadline)):
             hour = market.candles("1h", stamp, stamp + HOUR).get(stamp)
             if hour is not None:
                 best, worst = (hour[1], hour[2]) if direction == 1 else (hour[2], hour[1])
-                if direction * (best - signal.targets[hit_count]) < 0 and direction * (worst - signal.stop) > 0:
+                if direction * (best - signal.targets[hit_count]) < 0 and direction * (worst - active_stop) > 0:
                     cursor = stamp + HOUR
                     continue
         when_closed = stamp + MINUTE - 1
@@ -214,6 +229,9 @@ def replay(signal, market, rules):
         best, worst = (h, l) if direction == 1 else (l, h)
         intrabar_entry = False
         if filled is None:
+            if opposing_at is not None and opposing_at <= when_closed and direction * (o - signal.entry) > 0:
+                status, known_ms = "opposing_signal", opposing_at
+                break
             if direction * (worst - signal.entry) > 0:
                 known_ms = when_closed
                 continue
@@ -224,36 +242,50 @@ def replay(signal, market, rules):
                 deadline = stamp + rules.hold_minutes * MINUTE
 
         if not intrabar_entry:
-            if direction * (o - signal.stop) <= 0:
-                write_exit(events, "stop", stamp, o, remaining / len(signal.targets))
+            if direction * (o - active_stop) <= 0:
+                write_exit(events, stop_event, stamp, o, sum(fractions[hit_count:]))
                 status, known_ms = "settled", stamp
                 break
             while hit_count < len(signal.targets) and direction * (o - signal.targets[hit_count]) >= 0:
-                write_exit(events, f"tp{hit_count + 1}", stamp, o, 1 / len(signal.targets))
+                write_exit(events, f"tp{hit_count + 1}", stamp, o, fractions[hit_count])
                 hit_count += 1
                 remaining -= 1
+                if hit_count == 1 and first_share is not None:
+                    active_stop, stop_event = filled, "breakeven"
             if not remaining:
                 status, known_ms = "settled", stamp
                 break
 
-        hit_stop = direction * (worst - signal.stop) <= 0
+        hit_stop = direction * (worst - active_stop) <= 0
         hit_target = direction * (best - signal.targets[hit_count]) >= 0
         if hit_target and (hit_stop or intrabar_entry):
             status, known_ms = "ambiguous_bar", when_closed
             break
         if hit_stop:
-            write_exit(events, "stop", when_closed, signal.stop, remaining / len(signal.targets))
+            write_exit(events, stop_event, when_closed, active_stop, sum(fractions[hit_count:]))
             status, known_ms = "settled", when_closed
             break
         while hit_count < len(signal.targets) and direction * (best - signal.targets[hit_count]) >= 0:
-            write_exit(events, f"tp{hit_count + 1}", when_closed, signal.targets[hit_count], 1 / len(signal.targets))
+            write_exit(events, f"tp{hit_count + 1}", when_closed, signal.targets[hit_count], fractions[hit_count])
             hit_count += 1
             remaining -= 1
+            if hit_count == 1 and first_share is not None:
+                active_stop, stop_event = filled, "breakeven"
+                if direction * (worst - active_stop) <= 0:
+                    second_target_hit = direction * (best - signal.targets[hit_count]) >= 0
+                    if not second_target_hit and direction * (c - active_stop) <= 0:
+                        write_exit(events, stop_event, when_closed, active_stop, sum(fractions[hit_count:]))
+                        status, known_ms = "settled", when_closed
+                    else:
+                        status, known_ms = "ambiguous_bar", when_closed
+                    break
+        if status in ("settled", "ambiguous_bar"):
+            break
         if not remaining:
             status, known_ms = "settled", when_closed
             break
         if stamp + MINUTE == deadline:
-            write_exit(events, "expiry", when_closed, c, remaining / len(signal.targets))
+            write_exit(events, "expiry", when_closed, c, sum(fractions[hit_count:]))
             status, known_ms = "settled", when_closed
             break
     else:

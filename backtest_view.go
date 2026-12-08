@@ -36,8 +36,14 @@ type backtestReport struct {
 }
 
 type backtestModelMetrics struct {
-	Test        backtestMetrics  `json:"test"`
-	MatchedTest *backtestMetrics `json:"matched_test,omitempty"`
+	Test        backtestMetrics                    `json:"test"`
+	MatchedTest *backtestMetrics                   `json:"matched_test,omitempty"`
+	ByStrategy  map[string]backtestStrategyMetrics `json:"by_strategy,omitempty"`
+}
+
+type backtestStrategyMetrics struct {
+	AllFollow      backtestTradeStats `json:"all_follow"`
+	HighScoresOnly backtestTradeStats `json:"high_scores_only"`
 }
 
 type backtestMetrics struct {
