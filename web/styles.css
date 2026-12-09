@@ -149,10 +149,12 @@ dialog {
   box-shadow: 0 20px 72px #17152d35;
 }
 dialog::backdrop { background: #19182b68; }
+:is(.history-dialog, .detail-dialog)[open] { display: flex; flex-direction: column; overflow: hidden; }
+.dialog-body { overflow: auto; }
 .history-dialog { width: min(1390px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: clamp(12px, 2vw, 24px); }
 .history-dialog .period { margin-top: 4px; }
 #history-direction-stats { margin-inline: 0; }
-.dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 16px; }
+.dialog-header { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 16px; }
 .dialog-header h2 { font-size: 20px; overflow-wrap: anywhere; }
 .close { width: 34px; height: 34px; border: 0; border-radius: 8px; background: #f3f3f9; color: #555a70; font-size: 23px; }
 .close:hover { background: #eae7fc; }

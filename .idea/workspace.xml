@@ -5,18 +5,7 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/migrations/004_backtest_created_at_precision.sql" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backtest_view.go" beforeDir="false" afterPath="$PROJECT_DIR$/backtest_view.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/telegram.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training.go" beforeDir="false" afterPath="$PROJECT_DIR$/training.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/market.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/market.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/test_strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />

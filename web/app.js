@@ -39,6 +39,7 @@ const table = byId("signals-table");
 const pagination = byId("pagination");
 const tableStatus = byId("table-status");
 const historyDialog = byId("history-dialog");
+const historyBody = byId("history-body");
 const historyDirectionStats = byId("history-direction-stats");
 const importDialog = byId("import-dialog");
 const importForm = byId("import-form");
@@ -437,7 +438,7 @@ function showSymbolHistory(symbol) {
   byId("history-pagination").hidden = true;
   historyDirectionStats.hidden = true;
   historyDialog.showModal();
-  historyDialog.scrollTop = 0;
+  historyBody.scrollTop = 0;
   loadSymbolHistory();
 }
 
@@ -657,6 +658,7 @@ function showDetails(item) {
   }
   byId("detail-text").textContent = messageText(item.messages) || "暂无消息内容。";
   byId("detail-dialog").showModal();
+  byId("detail-body").scrollTop = 0;
 }
 
 function applyFilter() {
@@ -707,7 +709,7 @@ byId("previous").addEventListener("click", () => changePage(-1));
 byId("next").addEventListener("click", () => changePage(1));
 for (const [id, step] of [["history-previous", -1], ["history-next", 1]]) {
   byId(id).addEventListener("click", () => {
-    historyDialog.scrollTop = 0;
+    historyBody.scrollTop = 0;
     loadSymbolHistory(historyPage + step);
   });
 }
