@@ -37,34 +37,68 @@
         <div class="metric"><span class="metric-label"><i class="dot coral"></i><span id="metric-stop-label">触达止损</span></span><strong id="metric-stop">—</strong></div>
       </section>
 
-      <section class="records backtest-panel" aria-labelledby="backtest-title">
-        <header class="backtest-header">
+      <section class="records report-panel" aria-labelledby="backtest-title">
+        <header class="report-header">
           <h2 id="backtest-title">模型回测</h2>
+          <button type="button" class="button secondary" id="toggle-backtest" aria-expanded="true" aria-controls="backtest-content">收起</button>
+        </header>
+        <div id="backtest-content">
           <div class="backtest-actions" id="backtest-actions" hidden>
             <label for="backtest-run">回测批次</label>
             <select id="backtest-run"></select>
             <button type="button" class="button secondary" id="view-test-signals">查看测试期策略</button>
           </div>
+          <div id="backtest-status" class="report-message" role="status">正在读取回测结果…</div>
+          <div id="backtest-report" hidden>
+            <p class="backtest-meta" id="backtest-period"></p>
+            <div class="report-table-wrap" tabindex="0" role="region" aria-label="回测策略表现">
+              <table aria-label="独立测试表现">
+                <thead>
+                  <tr>
+                    <th scope="col">策略</th>
+                    <th scope="col" class="numeric">成交数</th>
+                    <th scope="col" class="numeric">胜率</th>
+                    <th scope="col" class="numeric">原始止损率</th>
+                    <th scope="col" class="numeric">模拟净收益</th>
+                    <th scope="col" class="numeric">已实现最大回撤</th>
+                  </tr>
+                </thead>
+                <tbody id="backtest-rows"></tbody>
+              </table>
+            </div>
+            <p class="backtest-meta backtest-footnote" id="backtest-coverage"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="records report-panel" id="signal-summary" aria-labelledby="signal-summary-title">
+        <header class="report-header">
+          <h2 id="signal-summary-title">统计看板</h2>
+          <p id="signal-summary-period" class="period"></p>
         </header>
-        <div id="backtest-status" class="backtest-message" role="status">正在读取回测结果…</div>
-        <div id="backtest-report" hidden>
-          <p class="backtest-meta" id="backtest-period"></p>
-          <div class="backtest-table-wrap" tabindex="0" role="region" aria-label="回测策略表现">
-            <table aria-label="独立测试表现">
+        <p id="signal-summary-status" class="report-message" role="status">正在读取策略统计…</p>
+        <div id="signal-summary-content" hidden>
+          <p id="signal-summary-note" class="report-message">各档止盈率按设置该档的未取消策略计算，止损率按未取消策略计算，取消率按全部策略计算。</p>
+          <div class="report-table-wrap" tabindex="0" role="region" aria-label="当前查询的策略统计">
+            <table class="signal-summary-table" aria-describedby="signal-summary-note">
               <thead>
                 <tr>
-                  <th scope="col">策略</th>
-                  <th scope="col" class="numeric">成交数</th>
-                  <th scope="col" class="numeric">胜率</th>
-                  <th scope="col" class="numeric">原始止损率</th>
-                  <th scope="col" class="numeric">模拟净收益</th>
-                  <th scope="col" class="numeric">已实现最大回撤</th>
+                  <th scope="col">分组</th>
+                  <th scope="col" class="numeric">总单数</th>
+                  <th scope="col" class="numeric">TP1</th>
+                  <th scope="col" class="numeric">TP2</th>
+                  <th scope="col" class="numeric">TP3</th>
+                  <th scope="col" class="numeric">止损率</th>
+                  <th scope="col" class="numeric">取消率</th>
                 </tr>
               </thead>
-              <tbody id="backtest-rows"></tbody>
+              <tbody id="signal-summary-overall"></tbody>
+              <tbody id="signal-summary-direction"></tbody>
+              <tbody id="signal-summary-strategy"></tbody>
+              <tbody id="signal-summary-combined"></tbody>
             </table>
           </div>
-          <p class="backtest-meta backtest-footnote" id="backtest-coverage"></p>
+          <p id="signal-summary-unknown" class="report-message summary-footnote" hidden></p>
         </div>
       </section>
 

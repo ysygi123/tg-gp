@@ -65,6 +65,7 @@ type signalPage struct {
 	StopLoss         int             `json:"stop_loss"`
 	SymbolStats      []symbolStats   `json:"symbol_stats,omitempty"`
 	DirectionStats   *directionStats `json:"direction_stats,omitempty"`
+	Summary          *signalSummary  `json:"summary,omitempty"`
 	Items            []signalRow     `json:"items"`
 }
 
@@ -200,6 +201,11 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "仅查询未回测策略请使用 unbacktested=1")
 		return
 	}
+	summary := query.Get("summary")
+	if summary != "" && summary != "1" {
+		writeError(w, http.StatusBadRequest, "查询策略统计请使用 summary=1")
+		return
+	}
 	scope, err := app.signalScope(query)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -232,7 +238,7 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	result, err := app.querySignals(r, signalPage{
 		signalScope: scope, Page: page, PageSize: pageSize,
 		BacktestRun: backtestRun, Unbacktested: unbacktested == "1", Items: []signalRow{},
-	}, statsOrder)
+	}, statsOrder, summary == "1")
 	if err != nil {
 		if errors.Is(err, errBacktestNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -287,7 +293,7 @@ func resolveBacktestRun(ctx context.Context, tx *sql.Tx, requested string) (stri
 	return id, err
 }
 
-func (app *application) querySignals(r *http.Request, result signalPage, statsOrder string) (signalPage, error) {
+func (app *application) querySignals(r *http.Request, result signalPage, statsOrder string, includeSummary bool) (signalPage, error) {
 	ctx := r.Context()
 	tx, err := app.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -342,6 +348,12 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 	}
 	if result.SymbolExact {
 		result.DirectionStats, err = queryDirectionStats(ctx, tx, where, filterArgs)
+		if err != nil {
+			return result, err
+		}
+	}
+	if includeSummary {
+		result.Summary, err = querySignalSummary(ctx, tx, where, filterArgs)
 		if err != nil {
 			return result, err
 		}

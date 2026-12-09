@@ -37,6 +37,8 @@ mysql -h 127.0.0.1 -P 33306 -u root -p gp < migrations/002_normalize_gp_name.sql
 
 「标的名称」支持忽略大小写的片段搜索，可搭配「全部日期」「单日」或「日期范围」。搜索结果按标的统计 TP1、TP2、TP3 胜率和止损率，统计范围包含各页。各档胜率以设置了对应止盈价的未取消策略为分母。止损率使用 `is_fail`，以全部未取消策略为分母。
 
+「模型回测」标题栏可收起或展开回测内容。下方的「统计看板」默认显示北京时间当天，并随列表查询范围更新，覆盖所有匹配页。看板按全部、多空、震荡／趋势及策略类型与方向的组合显示总单数、各档止盈率、止损率和取消率。总单数和取消率的分母包含已取消的策略。缺少策略类型时按两档止盈判为震荡、三档判为趋势。
+
 左侧「统计看板」默认展示全部日期的各标的统计，可独立按标的名称或日期筛选。切回「列表看板」时保留策略列表的筛选和页码。
 
 点击统计表的 TP1、TP2、TP3 胜率或止损率表头可切换排序。首次点击按比例从高到低排列，再点同一列切为从低到高。相同比例按标的名称排列，没有样本的标的始终排在末尾。
@@ -47,6 +49,7 @@ mysql -h 127.0.0.1 -P 33306 -u root -p gp < migrations/002_normalize_gp_name.sql
 - `GET /api/gp-data?date=2026-12-07` 返回指定单日的全部记录。
 - `GET /api/gp-data?start_date=2026-12-01&end_date=2026-12-07` 返回指定范围的全部记录。
 - `GET /api/gp-data?start_date=2026-12-01&end_date=2026-12-07&page=2&page_size=100` 查询日期范围的第 2 页，每页 100 条。
+- `GET /api/gp-data?summary=1&page_size=40` 额外返回当前筛选范围的 `summary`，包括 `overall`、`by_direction`、`by_strategy` 和 `by_strategy_direction`。每组返回 `total`、`cancel_count` 及止盈、止损计数。方向键为 `long`、`short`，策略类型键为 `range`、`trend`。
 - `GET /api/gp-data?all_dates=1&symbol=btc&page_size=40` 搜索全部日期的匹配标的并返回第一页。`all_dates=1` 与日期参数互斥。`symbol` 也可搭配单日或日期范围。搜索有结果时，`symbol_stats` 按 `gp_name` 返回各档的 `tp1_count`、`tp1_hits` 等分母和触达数量，以及 `signal_count` 和 `stop_loss_hits`。
 - `GET /api/gp-data/symbol-stats?all_dates=1` 在 `items` 中返回所有标的统计。该接口使用相同的统计口径，也接受日期和 `symbol` 参数。
 - 两个查询接口都接受 `sort_by=tp1|tp2|tp3|stop_loss` 和 `sort_order=asc|desc`，仅对标的统计排序。指定 `sort_by` 时默认降序。省略排序参数时按标的名称排列。

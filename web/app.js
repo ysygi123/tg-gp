@@ -32,6 +32,9 @@ const filter = byId("filter");
 const statsFilter = byId("stats-filter");
 const statsBoard = byId("stats-board");
 const listStats = byId("symbol-stats");
+const signalSummary = byId("signal-summary");
+const summaryContent = byId("signal-summary-content");
+const summaryStatus = byId("signal-summary-status");
 const boardStats = byId("board-symbol-stats");
 const statsStatus = byId("stats-status");
 const pageSize = byId("page-size");
@@ -237,13 +240,15 @@ async function load(page = 1) {
   controller?.abort();
   const request = new AbortController();
   controller = request;
-  const params = new URLSearchParams({ ...activeQuery, ...listStatsSort, page });
+  const params = new URLSearchParams({ ...activeQuery, ...listStatsSort, page, summary: "1" });
   if (selectedBacktest) params.set("backtest_run_id", selectedBacktest.id);
   table.setAttribute("aria-busy", "true");
   listStats.setAttribute("aria-busy", "true");
+  signalSummary.setAttribute("aria-busy", "true");
   byId("previous").disabled = true;
   byId("next").disabled = true;
   if (table.hidden) setTableStatus(tableStatus, "正在读取策略记录…");
+  if (summaryContent.hidden) setTableStatus(summaryStatus, "正在读取策略统计…");
 
   try {
     const data = await fetchJSON("/api/gp-data?" + params, { signal: request.signal });
@@ -256,6 +261,9 @@ async function load(page = 1) {
     table.hidden = true;
     pagination.hidden = true;
     listStats.hidden = true;
+    summaryContent.hidden = true;
+    byId("signal-summary-period").textContent = "";
+    setTableStatus(summaryStatus, error.message, true);
     for (const id of ["metric-total", "metric-profit", "metric-stop"]) byId(id).textContent = "—";
     byId("active-period").textContent = "";
     setTableStatus(tableStatus, error.message, true);
@@ -263,6 +271,7 @@ async function load(page = 1) {
     if (!request.signal.aborted) {
       table.setAttribute("aria-busy", "false");
       listStats.setAttribute("aria-busy", "false");
+      signalSummary.setAttribute("aria-busy", "false");
     }
   }
 }
@@ -312,9 +321,46 @@ function renderPage(data) {
   const showReplayStops = !data.unbacktested && data.backtest_stop_loss != null;
   byId("metric-stop-label").textContent = showReplayStops ? "本批次回测止损" : "已记录止损";
   byId("metric-stop").textContent = number.format(showReplayStops ? data.backtest_stop_loss : data.stop_loss);
-  byId("active-period").textContent = formatScope(data) + (data.unbacktested ? " · 仅未回测" : "");
+  const scope = formatScope(data) + (data.unbacktested ? " · 仅未回测" : "");
+  byId("active-period").textContent = scope;
+  byId("signal-summary-period").textContent = scope;
+  renderSignalSummary(data.summary);
   renderSymbolStats(listStats, data.symbol_stats ?? [], listStatsSort);
   renderSignalResults(data);
+}
+
+function renderSignalSummary(summary) {
+  const { overall, by_direction: sides, by_strategy: kinds, by_strategy_direction: combined } = summary;
+  const groups = {
+    overall: [["全部", overall]],
+    direction: [["多单", sides.long], ["空单", sides.short]],
+    strategy: [["震荡策略", kinds.range], ["趋势策略", kinds.trend]],
+    combined: [
+      ["震荡多单", combined.range.long], ["震荡空单", combined.range.short],
+      ["趋势多单", combined.trend.long], ["趋势空单", combined.trend.short],
+    ],
+  };
+  for (const [group, entries] of Object.entries(groups)) {
+    const rows = entries.map(([label, item]) => {
+      const row = node("tr");
+      const name = node("th", label);
+      name.scope = "row";
+      row.append(name, node("td", number.format(item.total), "numeric"),
+        ...outcomeRateCells(item), rateCell(item.cancel_count, item.total));
+      return row;
+    });
+    byId("signal-summary-" + group).replaceChildren(...rows);
+  }
+  const unknownDirection = overall.total - sides.long.total - sides.short.total;
+  const unknownStrategy = overall.total - kinds.range.total - kinds.trend.total;
+  const notes = [];
+  if (unknownDirection) notes.push("方向未识别 " + number.format(unknownDirection) + " 笔");
+  if (unknownStrategy) notes.push("策略类型未识别 " + number.format(unknownStrategy) + " 笔");
+  const unknown = byId("signal-summary-unknown");
+  unknown.hidden = notes.length === 0;
+  unknown.textContent = notes.join(" · ");
+  setTableStatus(summaryStatus, "");
+  summaryContent.hidden = false;
 }
 
 function renderSignalResults(data, prefix = "") {
@@ -393,13 +439,18 @@ function renderRateRows(container, stats, label) {
     const name = node("th");
     name.scope = "row";
     name.append(label(item));
-    row.append(name,
-      rateCell(item.tp1_hits, item.tp1_count),
-      rateCell(item.tp2_hits, item.tp2_count),
-      rateCell(item.tp3_hits, item.tp3_count),
-      rateCell(item.stop_loss_hits, item.signal_count));
+    row.append(name, ...outcomeRateCells(item));
     return row;
   }));
+}
+
+function outcomeRateCells(item) {
+  return [
+    rateCell(item.tp1_hits, item.tp1_count),
+    rateCell(item.tp2_hits, item.tp2_count),
+    rateCell(item.tp3_hits, item.tp3_count),
+    rateCell(item.stop_loss_hits, item.signal_count),
+  ];
 }
 
 function rateCell(hits, total) {
@@ -666,6 +717,15 @@ function applyFilter() {
   if (filter.elements.unbacktested.checked) activeQuery.unbacktested = "1";
   load();
 }
+
+const backtestToggle = byId("toggle-backtest");
+const backtestContent = byId("backtest-content");
+backtestToggle.addEventListener("click", () => {
+  const expanded = backtestContent.hidden;
+  backtestContent.hidden = !expanded;
+  backtestToggle.setAttribute("aria-expanded", String(expanded));
+  backtestToggle.textContent = expanded ? "收起" : "展开";
+});
 
 byId("backtest-run").addEventListener("change", (event) => {
   const run = backtests.find((item) => item.id === event.target.value);

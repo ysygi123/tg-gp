@@ -211,6 +211,10 @@ func telegramDirection(raw json.RawMessage) string {
 	if err != nil {
 		return ""
 	}
+	return directionFromText(text)
+}
+
+func directionFromText(text string) string {
 	first, _, _ := strings.Cut(text, "\n")
 	long := strings.Contains(first, "做多")
 	short := strings.Contains(first, "做空")
@@ -219,6 +223,24 @@ func telegramDirection(raw json.RawMessage) string {
 	}
 	if short && !long {
 		return "short"
+	}
+	return ""
+}
+
+func strategyFromText(text string, targetCount int) string {
+	for _, line := range strings.Split(text, "\n") {
+		switch strings.TrimSpace(line) {
+		case "震荡策略":
+			return "range"
+		case "趋势策略":
+			return "trend"
+		}
+	}
+	switch targetCount {
+	case 2:
+		return "range"
+	case 3:
+		return "trend"
 	}
 	return ""
 }
