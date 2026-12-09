@@ -140,7 +140,7 @@ curl --fail-with-body 'http://127.0.0.1:8080/api/backtests'
 
 ## 验证改动
 
-1. 执行 `go test ./...`、`go vet ./...` 和 `node --check web/app.js`。修改训练逻辑时执行 `.venv/bin/python -m unittest training.test_strategy`。
+1. 执行 `go test ./...`、`go vet ./...` 和 `node --check web/app.js`。修改训练逻辑时执行 `.venv/bin/python -m unittest training.test_strategy training.test_channel training.test_evaluation`。
 2. 查询策略时分别检查默认日期、单日、跨日、全部日期、标的片段与精确匹配。检查分页后顶层统计和多空统计的样本范围，以及列表中同一标的的历史比率。用 `all_dates=1` 的标的统计核对列表行的 `symbol_history_stats`。
 3. 在启用 `ONLY_FULL_GROUP_BY` 的 MySQL 上，分别按 TP1、TP2、TP3 和止损率查询升序及降序。检查同率顺序、无样本排在末尾，以及策略行依旧按时间分页。
 4. 使用和省略 `backtest_run_id` 各查一次策略列表，核对逐单 `backtest`、`backtest_stop_loss` 与累计 `stop_loss` 的来源。使用已知批次验证摘要、完整报告和模型下载。核对新批次的 `take_profit_levels` 分母是否只包含配置了对应档位的成交单，以及旧批次是否省略该字段。

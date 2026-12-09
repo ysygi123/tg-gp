@@ -17,6 +17,7 @@ FEATURES = (
     "return_15m", "return_30m", "return_60m", "volatility_60m", "relative_quote_volume",
     "return_4h", "return_24h", "entry_vs_last_close",
 )
+DIRECTION_FEATURES = ("body_with_side_1h", "body_with_side_4h", "body_with_side_24h", "technical_with_side")
 LEGACY_BTC_FEATURES = ("btc_return_4h", "btc_return_24h")
 RATIO_FEATURES = (
     "account_ratio", "position_ratio", "account_change_15m", "position_change_15m",
@@ -60,7 +61,7 @@ class Signal:
         return self.channel["kind"] if self.channel else None
 
     @classmethod
-    def from_api(cls, row):
+    def from_api(cls, row, *, include_compact=True):
         message = row["messages"] or {}
         if not isinstance(message, dict):
             message = {}
@@ -89,7 +90,7 @@ class Signal:
         if not SYMBOL.fullmatch(symbol):
             raise ValueError("无效的币安合约标的")
         reported = {key: row[key] for key in ("is_tp1", "is_tp2", "is_tp3", "is_fail", "is_cancle")}
-        channel = parse_channel(message, side, sequence, technical, len(targets))
+        channel = parse_channel(message, side, sequence, technical, len(targets), include_compact=include_compact)
         return cls(row["id"], symbol, original_ms, available_ms, side, entry, stop,
                    targets, sequence, technical, reported, channel)
 
@@ -107,6 +108,11 @@ def hourly_feature_start(time_ms):
     return floor(time_ms, HOUR) - HOURLY_BARS * HOUR
 
 
+def directional_body(bars, side):
+    span = max(bar[1] for bar in bars) - min(bar[2] for bar in bars)
+    return side * (bars[-1][3] - bars[0][0]) / span if span else 0.0
+
+
 def features(signal, market):
     time_ms = signal.available_ms
     hourly_start = hourly_feature_start(time_ms)
@@ -121,7 +127,7 @@ def features(signal, market):
     slow_close = [bar[3] for bar in slow]
     ratios = [math.log(b / a) for a, b in zip(fast_close, fast_close[1:])]
     average_volume = fmean(bar[4] for bar in fast[:-3])
-    return dict(zip(FEATURES, (
+    vector = dict(zip(FEATURES, (
         int(signal.side == 1), abs(signal.entry - signal.stop) / signal.entry,
         abs(signal.targets[0] - signal.entry) / signal.entry, len(signal.targets),
         signal.sequence, signal.technical,
@@ -131,6 +137,14 @@ def features(signal, market):
         slow_close[-1] / slow_close[-5] - 1, slow_close[-1] / slow_close[0] - 1,
         signal.entry / fast_close[-1] - 1,
     )))
+    # The oldest close is needed for returns, but is outside each OHLC window.
+    vector.update({
+        "body_with_side_1h": directional_body(fast[-12:], signal.side),
+        "body_with_side_4h": directional_body(slow[-4:], signal.side),
+        "body_with_side_24h": directional_body(slow[-24:], signal.side),
+        "technical_with_side": signal.side * signal.technical,
+    })
+    return vector
 
 
 def legacy_btc_features(market, time_ms):

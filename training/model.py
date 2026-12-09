@@ -16,7 +16,7 @@ from sklearn.preprocessing import QuantileTransformer
 from threadpoolctl import threadpool_limits
 
 from .channel import CHANNEL_FEATURES
-from .strategy import FEATURES, RATIO_FEATURES, SHANGHAI
+from .strategy import DIRECTION_FEATURES, FEATURES, RATIO_FEATURES, SHANGHAI
 
 
 STRATEGY_TYPES = ("range", "trend", "unknown")
@@ -145,6 +145,23 @@ def fit(train, validation, names):
     return bundle
 
 
+def fit_candidates(train, validation, names):
+    """Compare on the same late calibration rows. Ties keep the original inputs."""
+    base = fit(train, validation, names)
+    candidates = {"base": base}
+    if base["estimator_validation_brier"] and all(
+            all(key in row["detail"]["features"] for key in DIRECTION_FEATURES)
+            for group in (train, validation) for row in group):
+        expanded = tuple(dict.fromkeys((*names, *DIRECTION_FEATURES)))
+        candidates["directional"] = fit(train, validation, expanded)
+    losses = {key: min(model["estimator_validation_brier"].values())
+              for key, model in candidates.items() if model["estimator_validation_brier"]}
+    selected = min(losses, key=losses.get) if losses else "base"
+    bundle = candidates[selected]
+    bundle.update(feature_set=selected, feature_validation_brier=losses, include_compact=True)
+    return bundle, base
+
+
 def split_rows(rows):
     dates = sorted({datetime.fromtimestamp(row["signal_ms"] / 1000, SHANGHAI).date()
                     for row in rows if row["signal_ms"]})
@@ -177,8 +194,8 @@ def split_rows(rows):
     }
 
 
-def enough(splits):
-    for name, minimum in (("train", 80), ("validation", MIN_CALIBRATION_SAMPLES), ("test", 25)):
+def enough_for_fit(splits):
+    for name, minimum in (("train", 80), ("validation", MIN_CALIBRATION_SAMPLES)):
         rows = splits[name]
         if len(rows) < minimum or len(set(wins(rows))) < 2:
             return False
@@ -219,7 +236,10 @@ def select_high_score_cutoffs(rows, scores, max_coverage):
             cutoffs.add(cutoff)
             counts["tested_cutoffs"] += 1
             periods = ([row for row, first, _ in selected if first], [row for row, _, last in selected if last])
-            if any(len(period) < MIN_FILTER_TRADES_PER_PERIOD for period in periods):
+            # The coverage cap applies to all selected signals. Only outcomes
+            # valid in their own period count towards the evidence minimum.
+            if (sum(map(len, periods)) < MIN_FILTER_TRADES or
+                    any(len(period) < MIN_FILTER_TRADES_PER_PERIOD for period in periods)):
                 continue
             counts["enough_samples_cutoffs"] += 1
             if any(sum(row["net_return"] for row in period) <= 0 for period in periods):
@@ -277,14 +297,22 @@ def strategy_stats(rows, sizes):
     }
 
 
-def evaluate(rows, scores, cutoffs, threshold, high, low):
+def probability_metrics(rows, scores):
     actual = wins(rows)
+    return {
+        "samples": len(rows),
+        "mean_probability": float(np.mean(scores)) if rows else None,
+        "accuracy_at_0_5": float(np.mean((np.asarray(scores) >= .5) == actual)) if rows else None,
+        "brier_loss": float(brier_score_loss(actual, scores)) if rows else None,
+        "roc_auc": float(roc_auc_score(actual, scores)) if len(set(actual)) == 2 else None,
+    }
+
+
+def evaluate(rows, scores, cutoffs, threshold, high, low):
     approved = [passes_high_score(probability, cutoffs.get(strategy_type(row)))
                 for row, probability in zip(rows, scores)]
     return {
-        "samples": len(rows),
-        "brier_loss": float(brier_score_loss(actual, scores)),
-        "roc_auc": float(roc_auc_score(actual, scores)) if len(set(actual)) == 2 else None,
+        **probability_metrics(rows, scores),
         "all_follow": strategy_stats(rows, [high] * len(rows)),
         "score_sizing": strategy_stats(rows, [high if allowed and p >= threshold else low
                                               for p, allowed in zip(scores, approved)]),
@@ -326,11 +354,13 @@ def channel_rule_stats(rows, notional):
 
 def train_models(rows, settings):
     full, report = split_rows(rows)
-    if not enough(full):
-        raise RuntimeError(f"有效样本或盈亏类别不足，分段计数 {report['eligible_counts']}")
+    if not enough_for_fit(full):
+        raise RuntimeError(f"训练或校准样本、盈亏类别不足，分段计数 {report['eligible_counts']}")
+    if len(full["test"]) < 25:
+        raise RuntimeError(f"独立测试至少需要 25 笔有效样本，分段计数 {report['eligible_counts']}")
     matched = {name: [row for row in split if all(key in row["detail"]["features"] for key in RATIO_FEATURES)]
                for name, split in full.items()}
-    compare_ratios = settings["positioning"] and enough(matched)
+    compare_ratios = settings["positioning"] and enough_for_fit(matched)
     train_data = matched if compare_ratios else full
     report["matched_counts"] = {name: len(split) for name, split in matched.items()}
     report["fit_and_calibrate_counts"] = {name: len(train_data[name]) for name in ("train", "validation")}
@@ -349,27 +379,40 @@ def train_models(rows, settings):
             variants["channel"] = (*variants.get("positioning", FEATURES), *observed)
             report["channel_fields_without_training_samples"] = sorted(set(CHANNEL_FEATURES) - set(observed))
     for variant, names in variants.items():
-        bundle = fit(train_data["train"], train_data["validation"], names)
         calibration = train_data["validation"]
+        bundle, base = fit_candidates(train_data["train"], calibration, names)
         cutoffs, validation = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration),
                                                         settings["target_coverage"])
         bundle["high_only_cutoffs"] = cutoffs
         scored = full["test"] if variant == "klines" else train_data["test"]
-        scores = predict_rows(bundle, scored)
+        scores = predict_rows(bundle, scored) if scored else []
         for row, score in zip(scored, scores):
             row["detail"].setdefault("scores", {})[variant] = float(score)
 
         report["reference_score_counts"][variant] = score_references(bundle, rows, variant)
 
-        args = (cutoffs, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
+        sizing = (settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
+        test = evaluate(scored, scores, cutoffs, *sizing)
+        base_test = test
+        if bundle is not base:
+            base_cutoffs, _ = select_high_score_cutoffs(calibration, predict_rows(base, calibration),
+                                                       settings["target_coverage"])
+            base_scores = predict_rows(base, scored) if scored else []
+            base_test = evaluate(scored, base_scores, base_cutoffs, *sizing)
+        rates = bundle["training_win_rates"]
+        prior = [rates.get(strategy_type(row), rates["all"]) for row in scored]
         metrics = {"high_only_cutoffs": cutoffs, "high_only_validation": validation,
+                   "feature_set": bundle["feature_set"],
+                   "feature_validation_brier": bundle["feature_validation_brier"],
+                   "base_features_test": base_test,
+                   "strategy_prior_test": probability_metrics(scored, prior),
                    "calibration_uses_model_score": bundle["use_model_score"],
                    "estimator_family": bundle["estimator_family"],
                    "estimator_validation_brier": bundle["estimator_validation_brier"],
-                   "test": evaluate(scored, scores, *args)}
+                   "test": test}
         if compare_ratios:
             common_scores = [row["detail"]["scores"][variant] for row in matched["test"]]
-            metrics["matched_test"] = evaluate(matched["test"], common_scores, *args)
+            metrics["matched_test"] = evaluate(matched["test"], common_scores, cutoffs, *sizing)
         if settings.get("channel_features"):
             metrics["by_strategy"] = by_strategy(train_data["test"],
                 [row["detail"]["scores"][variant] for row in train_data["test"]], cutoffs, settings["high_notional_u"])

@@ -78,12 +78,12 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
     return rows, failures
 
 
-def group_signals(source, output_ids):
+def group_signals(source, output_ids, *, include_compact=True):
     rows = []
     grouped = defaultdict(list)
     for row in source:
         try:
-            signal = Signal.from_api(row)
+            signal = Signal.from_api(row, include_compact=include_compact)
         except (TypeError, ValueError, KeyError) as error:
             if row["id"] in output_ids:
                 rows.append({"signal_id": row["id"], "symbol": row["gp_name"], "signal_ms": 0,
@@ -136,7 +136,7 @@ def train(client, args):
         "end_date": args.end.isoformat(), "as_of_ms": as_of_ms, "positioning": args.positioning,
         "target_coverage": args.target_coverage, "size_threshold": args.size_threshold,
         "high_notional_u": args.high_notional, "low_notional_u": args.low_notional,
-        "sklearn_version": sklearn.__version__, "implementation_version": 11,
+        "sklearn_version": sklearn.__version__, "implementation_version": 12,
         "kline_scope": "signal_symbol",
         "channel_features": True, "take_profit_plan": "channel_tp1_breakeven",
         "same_symbol_cooldown_minutes": 60, "historical_klines": "binance_archive_with_go_api_fallback",
@@ -154,6 +154,8 @@ def train(client, args):
                                       for group in grouped.values() for signal in group),
         "edited_signals": sum(signal.available_ms > signal.original_ms for group in grouped.values() for signal in group),
     })
+    if args.dry_run:
+        return {"dry_run": True, "settings": settings, "report": report}
     saved = save_run(client, {"settings": settings, "report": report, "models": models, "signals": rows})
     return {**saved, "report": report}
 
@@ -214,7 +216,8 @@ def replay_unbacktested(client, args):
     source = read_signal_page(client, {"start_date": first - timedelta(days=1),
                                        "end_date": last + timedelta(days=1), **symbol_filter})["items"]
     source = [row for row in source if row["gp_name"].strip().upper().removesuffix(".P") in symbols]
-    grouped, rows = group_signals(source, target_ids)
+    include_compact = any(bundle.get("include_compact", False) for bundle in models.values())
+    grouped, rows = group_signals(source, target_ids, include_compact=include_compact)
     grouped = {symbol: group for symbol, group in grouped.items() if any(s.id in target_ids for s in group)}
     print(f"开始回放 {len(target_ids)} 笔未回测策略", file=sys.stderr, flush=True)
     rule_values = asdict(ReplayRules())
@@ -253,10 +256,10 @@ def replay_unbacktested(client, args):
 def score(client, args):
     run_id = str(args.run_id)
     rows = read_signals(client, args.date - timedelta(days=1), args.date)
-    row = next((row for row in rows if row["id"] == args.signal_id and row["date"] == args.date.isoformat()), None)
-    if row is None:
+    source = next((row for row in rows if row["id"] == args.signal_id and row["date"] == args.date.isoformat()), None)
+    if source is None:
         raise RuntimeError("指定日期未找到该群单")
-    signal = Signal.from_api(row)
+    signal = Signal.from_api(source)
     nearby = []
     for row in rows:
         if row["gp_name"].strip().upper().removesuffix(".P") == signal.symbol:
@@ -273,6 +276,8 @@ def score(client, args):
         raise RuntimeError("群单的可用时间晚于当前时间")
     artifact = client.get_blob(f"/api/ml/runs/{run_id}/models/{args.variant}")
     bundle = joblib.load(io.BytesIO(artifact))
+    if not bundle.get("include_compact", False):
+        signal = Signal.from_api(source, include_compact=False)
     model_features = set(bundle["features"])
     market = Market(client, signal.symbol, now)
     vector = features(signal, market)
@@ -322,6 +327,7 @@ def parser():
     run = modes.add_parser("train", help="按时间训练、回测并写入 MySQL")
     run.add_argument("--start", type=date.fromisoformat, required=True)
     run.add_argument("--end", type=date.fromisoformat, required=True)
+    run.add_argument("--dry-run", action="store_true", help="仅输出评估，不保存批次或回写止损，行情仍可缓存")
     replay_options(run, workers=4)
     run.add_argument("--target-coverage", type=float, default=0.5, help="校准期高分筛选覆盖率上限，默认 0.5")
     run.add_argument("--size-threshold", type=float, default=0.5)

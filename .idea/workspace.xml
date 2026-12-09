@@ -5,8 +5,17 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/telegram.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/signal_summary.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/telegram_test.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/channel.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/channel.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/strategy.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/test_strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

@@ -3,6 +3,7 @@ import re
 
 
 TIMEFRAMES = ("1H", "4H", "1D", "1W", "1M")
+COMPACT_SEQUENCE_FIELD = re.compile(r"\s*[▲▼•]\s*[:：]\s*\S")
 CHANNEL_FEATURES = (
     "trend_strategy", "strategy_primary", "sequence_with_side", "technical_with_side", "sequence_rule", "technical_rule",
     "arrow_total", "arrow_large", "arrow_4h", "arrow_1w",
@@ -55,7 +56,7 @@ def pass_count(text, name):
     return {"passed": hits, "total": total} if 0 <= hits <= total and total > 0 else None
 
 
-def parse_channel(message, side, sequence, technical, target_count):
+def parse_channel(message, side, sequence, technical, target_count, *, include_compact=True):
     text = message_text(message)
     type_match = re.search(r"^\s*(趋势|震荡)策略\s*$", text, re.MULTILINE)
     kind = {"趋势": "trend", "震荡": "range"}.get(type_match[1]) if type_match else {3: "trend", 2: "range"}.get(target_count)
@@ -71,8 +72,15 @@ def parse_channel(message, side, sequence, technical, target_count):
     periods = {}
     for line in text.splitlines():
         parts = re.split(r"[｜|]", line.strip())
-        if len(parts) >= 3 and parts[0].strip().upper() in TIMEFRAMES and "准备" in parts[1] and "引导" in parts[2]:
-            periods[parts[0].strip().upper()] = side * arrows(line)
+        period = parts[0].strip().upper()
+        if period in TIMEFRAMES and len(parts) >= 3:
+            named = "准备" in parts[1] and "引导" in parts[2]
+            compact = include_compact and len(parts) == 3 and all(
+                COMPACT_SEQUENCE_FIELD.match(field) for field in parts[1:]
+            )
+            if named or compact:
+                # ▲, ▼ and • label the fields. Only ↑ and ↓ contribute to the score.
+                periods[period] = side * arrows(line)
         if len(parts) >= 4 and "评分" in parts[-1]:
             for name, value in zip(("environment_overall", "environment_large", "environment_small"), parts):
                 vector[name] = side * direction(value)

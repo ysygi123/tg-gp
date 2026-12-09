@@ -114,6 +114,26 @@ class StrategyTest(unittest.TestCase):
         self.assertNotIn("btc_return_4h", vector)
         self.assertNotIn("btc_return_24h", vector)
 
+    def test_directional_bodies_use_only_the_closed_window_and_flip_for_shorts(self):
+        signal = replace(self.signal, available_ms=30 * HOUR + MINUTE, technical=.25)
+        flat = (100, 100, 100, 100, 1)
+        slow = dict.fromkeys(range(5 * HOUR, 30 * HOUR, HOUR), flat)
+        fast = dict.fromkeys(range(30 * HOUR - 65 * MINUTE, 30 * HOUR, 5 * MINUTE), flat)
+        slow[5 * HOUR] = slow[30 * HOUR] = (100, 500, 1, 100, 1)
+        slow[10 * HOUR] = (100, 120, 100, 100, 1)
+        slow[29 * HOUR] = (100, 110, 100, 105, 1)
+        fast[30 * HOUR - 5 * MINUTE] = (100, 100, 90, 95, 1)
+        market = Mock()
+        market.candles.side_effect = lambda interval, start, end: fast if interval == "5m" else slow
+        for side in (1, -1):
+            vector = features(replace(signal, side=side), market)
+            self.assertAlmostEqual(vector["body_with_side_1h"], -.5 * side)
+            self.assertAlmostEqual(vector["body_with_side_4h"], .5 * side)
+            self.assertAlmostEqual(vector["body_with_side_24h"], .25 * side)
+            self.assertAlmostEqual(vector["technical_with_side"], .25 * side)
+        vector = features(signal, MarketFixture(dict.fromkeys([*slow, *fast], flat)))
+        self.assertEqual(vector["body_with_side_1h"], 0)
+
     def test_partial_profit_followed_by_stop(self):
         market = MarketFixture({
             0: (1, 1, 1, 1, 0),
