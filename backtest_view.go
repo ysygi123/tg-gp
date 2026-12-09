@@ -16,14 +16,21 @@ type backtestView struct {
 }
 
 type backtestSettings struct {
-	StartDate    string  `json:"start_date"`
-	EndDate      string  `json:"end_date"`
-	EntryMinutes int     `json:"entry_minutes"`
-	HoldMinutes  *int    `json:"hold_minutes"`
-	FeeBPS       float64 `json:"fee_bps"`
-	SlippageBPS  float64 `json:"slippage_bps"`
-	HighNotional float64 `json:"high_notional_u"`
-	LowNotional  float64 `json:"low_notional_u"`
+	StartDate    string                  `json:"start_date"`
+	EndDate      string                  `json:"end_date"`
+	EntryMinutes int                     `json:"entry_minutes"`
+	HoldMinutes  *int                    `json:"hold_minutes"`
+	FeeBPS       float64                 `json:"fee_bps"`
+	SlippageBPS  float64                 `json:"slippage_bps"`
+	HighNotional float64                 `json:"high_notional_u"`
+	LowNotional  float64                 `json:"low_notional_u"`
+	Replay       *backtestReplaySettings `json:"replay,omitempty"`
+}
+
+type backtestReplaySettings struct {
+	BaseRunID string `json:"base_run_id"`
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
 }
 
 type backtestReport struct {
@@ -33,6 +40,12 @@ type backtestReport struct {
 	StatusCounts         map[string]int                  `json:"replay_status_counts"`
 	ReferenceScoreCounts map[string]int                  `json:"reference_score_counts,omitempty"`
 	Variants             map[string]backtestModelMetrics `json:"variants"`
+	Replay               *backtestReplaySummary          `json:"replay,omitempty"`
+}
+
+type backtestReplaySummary struct {
+	SignalCount          int            `json:"signal_count"`
+	ReferenceScoreCounts map[string]int `json:"reference_score_counts"`
 }
 
 type backtestModelMetrics struct {
@@ -82,7 +95,7 @@ func (app *application) listBacktests(w http.ResponseWriter, r *http.Request) {
 		Items []backtestView `json:"items"`
 	}{Items: []backtestView{}}
 	rows, err := app.db.QueryContext(r.Context(), `
-		SELECT id, UNIX_TIMESTAMP(created_at), settings, report
+		SELECT id, FLOOR(UNIX_TIMESTAMP(created_at)), settings, report
 		FROM ml_backtest_runs
 		ORDER BY created_at DESC, id DESC
 		LIMIT 20`)

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 var trainingRunID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -77,10 +79,12 @@ type trainingSignalResult struct {
 }
 
 type trainingRun struct {
-	Settings json.RawMessage        `json:"settings"`
-	Report   json.RawMessage        `json:"report"`
-	Models   map[string][]byte      `json:"models"`
-	Signals  []trainingSignalResult `json:"signals"`
+	Settings      json.RawMessage        `json:"settings"`
+	Report        json.RawMessage        `json:"report"`
+	Models        map[string][]byte      `json:"models"`
+	Signals       []trainingSignalResult `json:"signals"`
+	BaseRunID     string                 `json:"base_run_id"`
+	RequireLatest bool                   `json:"require_latest"`
 }
 
 func validTrainingVariant(value string) bool {
@@ -100,8 +104,13 @@ func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) 
 	}
 	var run trainingRun
 	if err := json.Unmarshal(body, &run); err != nil || len(run.Settings) == 0 || len(run.Report) == 0 ||
-		len(run.Signals) == 0 || len(run.Models) == 0 {
-		writeError(w, http.StatusBadRequest, "回测批次需要配置、报告、逐单明细和模型")
+		len(run.Signals) == 0 {
+		writeError(w, http.StatusBadRequest, "回测批次需要配置、报告和逐单明细")
+		return
+	}
+	if run.BaseRunID == "" && (len(run.Models) == 0 || run.RequireLatest) ||
+		run.BaseRunID != "" && (!trainingRunID.MatchString(run.BaseRunID) || run.BaseRunID == id || len(run.Models) != 0) {
+		writeError(w, http.StatusBadRequest, "请提交训练模型或指定已有的来源批次")
 		return
 	}
 	for variant, artifact := range run.Models {
@@ -121,13 +130,25 @@ func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ctx := r.Context()
-	tx, err := app.db.BeginTx(ctx, nil)
+	var options *sql.TxOptions
+	if run.RequireLatest {
+		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
+	}
+	tx, err := app.db.BeginTx(ctx, options)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
 
+	var latest string
+	if run.RequireLatest {
+		latest, err = resolveBacktestRun(ctx, tx, "")
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+	}
 	digest := sha256.Sum256(body)
 	result, err := tx.ExecContext(ctx, `INSERT INTO ml_backtest_runs (id, payload_sha256, settings, report)
 		VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = ml_backtest_runs.id`, id, digest[:], run.Settings, run.Report)
@@ -140,19 +161,42 @@ func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) 
 		serverError(w, err)
 		return
 	}
+	response := trainingRunWriteResult{ID: id}
+	var original []byte
+	err = tx.QueryRowContext(ctx, "SELECT payload_sha256, FLOOR(UNIX_TIMESTAMP(created_at)) FROM ml_backtest_runs WHERE id = ?", id).
+		Scan(&original, &response.CreatedAt)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
 	if added == 0 {
-		var original []byte
-		err := tx.QueryRowContext(ctx, "SELECT payload_sha256 FROM ml_backtest_runs WHERE id = ?", id).Scan(&original)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
 		if !bytes.Equal(original, digest[:]) {
 			writeError(w, http.StatusConflict, "回测批次 ID 已用于其他结果")
 			return
 		}
-		writeJSON(w, http.StatusOK, trainingRunWriteResult{id, 0})
+		writeJSON(w, http.StatusOK, response)
 		return
+	}
+	if run.BaseRunID != "" {
+		if latest != run.BaseRunID && run.RequireLatest {
+			writeError(w, http.StatusConflict, "已有更新的回测批次，请基于最新批次重新回放")
+			return
+		}
+		copied, err := tx.ExecContext(ctx, `INSERT INTO ml_models (run_id, variant, artifact)
+			SELECT ?, variant, artifact FROM ml_models WHERE run_id = ?`, id, run.BaseRunID)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		count, err := copied.RowsAffected()
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if count == 0 {
+			writeError(w, http.StatusNotFound, "来源批次不存在或没有模型")
+			return
+		}
 	}
 	for variant, artifact := range run.Models {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO ml_models (run_id, variant, artifact) VALUES (?, ?, ?)",
@@ -175,21 +219,37 @@ func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	updated, err := updateBacktestStops(ctx, tx, id)
+	response.StopLossUpdated, err = updateBacktestStops(ctx, tx, id)
 	if err != nil {
 		serverError(w, err)
 		return
+	}
+	if run.BaseRunID != "" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO ml_backtest_signals
+			(run_id, signal_id, signal_ms, symbol, status, net_return, detail)
+			SELECT ?, signal_id, signal_ms, symbol, status, net_return, detail
+			FROM ml_backtest_signals WHERE run_id = ?`, id, run.BaseRunID)
+		if err != nil {
+			var duplicate *mysql.MySQLError
+			if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+				writeError(w, http.StatusConflict, "回放策略已存在于来源批次")
+				return
+			}
+			serverError(w, err)
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, trainingRunWriteResult{id, updated})
+	writeJSON(w, http.StatusCreated, response)
 }
 
 type trainingRunWriteResult struct {
 	ID              string `json:"id"`
 	StopLossUpdated int64  `json:"stop_loss_updated"`
+	CreatedAt       int64  `json:"created_at,omitempty"`
 }
 
 func updateBacktestStops(ctx context.Context, db interface {
@@ -236,14 +296,15 @@ func (app *application) syncTrainingStops(w http.ResponseWriter, r *http.Request
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, trainingRunWriteResult{id, updated})
+	writeJSON(w, http.StatusOK, trainingRunWriteResult{ID: id, StopLossUpdated: updated})
 }
 
 func (app *application) getTrainingRun(w http.ResponseWriter, r *http.Request) {
 	var settings, report json.RawMessage
+	var createdAt int64
 	id := r.PathValue("run")
-	err := app.db.QueryRowContext(r.Context(), "SELECT settings, report FROM ml_backtest_runs WHERE id = ?",
-		id).Scan(&settings, &report)
+	err := app.db.QueryRowContext(r.Context(), "SELECT settings, report, FLOOR(UNIX_TIMESTAMP(created_at)) FROM ml_backtest_runs WHERE id = ?",
+		id).Scan(&settings, &report, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "没有该回测批次")
 		return
@@ -252,7 +313,7 @@ func (app *application) getTrainingRun(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "settings": settings, "report": report})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "created_at": createdAt, "settings": settings, "report": report})
 }
 
 func (app *application) getTrainingModel(w http.ResponseWriter, r *http.Request) {

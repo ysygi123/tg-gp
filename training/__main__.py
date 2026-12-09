@@ -14,8 +14,8 @@ from datetime import date, datetime, time as wall_time, timedelta
 import joblib
 import sklearn
 
-from .market import Client, Market
-from .model import passes_high_score, predict, train_models
+from .market import ApiError, Client, Market
+from .model import passes_high_score, predict, score_references, train_models
 from .strategy import (LEGACY_BTC_FEATURES, RATIO_FEATURES, SYMBOL, ReplayRules, SHANGHAI, Signal, features,
                        legacy_btc_features, positioning_features, replay, signal_sequence)
 
@@ -31,8 +31,12 @@ def read_signals(client, start, end):
     return read_signal_page(client, {"start_date": start, "end_date": end})["items"]
 
 
-def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning, target_ids=None):
+def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning, target_ids=None,
+                   use_legacy_btc=False):
     market = Market(client, symbol, as_of_ms, use_kline_archive=True)
+    bitcoin = None
+    if use_legacy_btc:
+        bitcoin = market if symbol == "BTCUSDT" else Market(client, "BTCUSDT", as_of_ms, use_kline_archive=True)
     rows = []
     sequence = list(signal_sequence(signals))
     opposing = {}
@@ -52,15 +56,14 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
                   "channel_model_pass": signal.channel["reported_model"],
                   "channel_rule_pass": signal.channel["reported_rule"]}
         row = {"signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms, "detail": detail}
-        if target_ids is None:
-            vector = features(signal, market)
-            if vector and use_positioning:
-                extra = positioning_features(market, signal.available_ms)
-                if extra:
-                    vector.update(extra)
-            if vector:
-                vector.update(signal.channel["features"])
-            detail["features"] = vector
+        vector = features(signal, market)
+        if vector:
+            if use_positioning:
+                vector.update(positioning_features(market, signal.available_ms) or {})
+            if bitcoin is not None:
+                vector.update(legacy_btc_features(bitcoin, signal.available_ms) or {})
+            vector.update(signal.channel["features"])
+        detail["features"] = vector
         if first is not None:
             detail.update({"first_signal_id": first.id, "gap_ms": signal.original_ms - first.original_ms,
                            "direction_conflict": signal.side != first.side})
@@ -69,7 +72,10 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
         status, net, result = replay(signal, market, rules, opposing.get(signal.id))
         detail.update(result)
         rows.append({**row, "status": status, "net_return": net})
-    return rows, list(market.failures.values())
+    failures = list(market.failures.values())
+    if bitcoin is not None and bitcoin is not market:
+        failures.extend(bitcoin.failures.values())
+    return rows, failures
 
 
 def group_signals(source, output_ids):
@@ -87,12 +93,13 @@ def group_signals(source, output_ids):
     return grouped, rows
 
 
-def analyze_symbols(client, grouped, start_ms, as_of_ms, rules, workers, use_positioning, target_ids=None):
+def analyze_symbols(client, grouped, start_ms, as_of_ms, rules, workers, use_positioning, target_ids=None,
+                    use_legacy_btc=False):
     rows = []
     market_failures = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
         work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms,
-                                rules, use_positioning, target_ids): symbol
+                                rules, use_positioning, target_ids, use_legacy_btc): symbol
                 for symbol, group in grouped.items()}
         for count, task in enumerate(as_completed(work), 1):
             try:
@@ -147,11 +154,31 @@ def train(client, args):
                                       for group in grouped.values() for signal in group),
         "edited_signals": sum(signal.available_ms > signal.original_ms for group in grouped.values() for signal in group),
     })
+    saved = save_run(client, {"settings": settings, "report": report, "models": models, "signals": rows})
+    return {**saved, "report": report}
+
+
+def save_run(client, payload):
     run_id = str(uuid.uuid4())
-    body = json.dumps({"settings": settings, "report": report, "models": models, "signals": rows},
-                      separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     saved = json.loads(client.put(f"/api/ml/runs/{run_id}", body, "application/json"))
-    return {"run_id": run_id, "stop_loss_updated": saved.get("stop_loss_updated", 0), "report": report}
+    return {"run_id": saved["id"], "created_at": saved.get("created_at"),
+            "stop_loss_updated": saved.get("stop_loss_updated", 0)}
+
+
+def load_replay_models(client, run_id):
+    models = {}
+    for variant in ("klines", "positioning", "channel"):
+        try:
+            artifact = client.get_blob(f"/api/ml/runs/{run_id}/models/{variant}")
+        except ApiError as error:
+            if error.status != 404:
+                raise
+        else:
+            models[variant] = joblib.load(io.BytesIO(artifact))
+    if not models:
+        raise RuntimeError("所选批次没有可用模型")
+    return models
 
 
 def replay_unbacktested(client, args):
@@ -173,6 +200,12 @@ def replay_unbacktested(client, args):
               "replay_status_counts": {}, "market_request_failures": [], "signals": []}
     if not missing:
         return output
+    base_id = output["backtest_run_id"]
+    if not base_id:
+        raise RuntimeError("请先用 train 保存一个含模型的回测批次")
+    base = client.json(f"/api/ml/runs/{base_id}")
+    models = load_replay_models(client, base_id)
+    model_features = {name for bundle in models.values() for name in bundle["features"]}
 
     symbols = {row["gp_name"].strip().upper().removesuffix(".P") for row in missing}
     target_ids = {row["id"] for row in missing}
@@ -185,13 +218,14 @@ def replay_unbacktested(client, args):
     grouped = {symbol: group for symbol, group in grouped.items() if any(s.id in target_ids for s in group)}
     print(f"开始回放 {len(target_ids)} 笔未回测策略", file=sys.stderr, flush=True)
     rule_values = asdict(ReplayRules())
-    if output["backtest_run_id"]:
-        settings = client.json(f"/api/ml/runs/{output['backtest_run_id']}")["settings"]
-        rule_values.update({key: settings[key] for key in rule_values if key in settings})
+    settings = base["settings"]
+    rule_values.update({key: settings[key] for key in rule_values if key in settings})
     rule_values.update({key: getattr(args, key) for key in rule_values if getattr(args, key) is not None})
     rules = ReplayRules(**rule_values)
     as_of_ms = time.time_ns() // 1_000_000
-    replayed, failures = analyze_symbols(client, grouped, 0, as_of_ms, rules, args.workers, False, target_ids)
+    replayed, failures = analyze_symbols(client, grouped, 0, as_of_ms, rules, args.workers,
+                                         bool(model_features.intersection(RATIO_FEATURES)), target_ids,
+                                         bool(model_features.intersection(LEGACY_BTC_FEATURES)))
     rows.extend(replayed)
     if {row["signal_id"] for row in rows} != target_ids:
         raise RuntimeError("部分未回测策略在读取上下文时已变更，请重新查询")
@@ -199,6 +233,20 @@ def replay_unbacktested(client, args):
     output.update({"rules": rule_values, "replay_status_counts": dict(Counter(row["status"] for row in rows)),
                    "market_request_failures": sorted(failures, key=lambda x: (x["symbol"], x["series"], x["start_ms"])),
                    "signals": rows})
+    score_counts = {variant: score_references(bundle, rows, variant) for variant, bundle in models.items()}
+    report = base["report"]
+    report["signal_count"] = report.get("signal_count", 0) + len(rows)
+    report["replay_status_counts"] = dict(Counter(report.get("replay_status_counts") or {})
+                                          + Counter(output["replay_status_counts"]))
+    report["reference_score_counts"] = dict(Counter(report.get("reference_score_counts") or {})
+                                            + Counter(score_counts))
+    report["replay"] = {key: output[key] for key in ("signal_count", "replay_status_counts", "market_request_failures")}
+    report["replay"]["reference_score_counts"] = score_counts
+    settings = {**settings, "replay": {"base_run_id": base_id, "start_date": first.isoformat(),
+                                       "end_date": last.isoformat(), "as_of_ms": as_of_ms, **rule_values}}
+    saved = save_run(client, {"settings": settings, "report": report, "signals": rows,
+                              "base_run_id": base_id, "require_latest": args.run_id is None})
+    output.update(saved, reference_score_counts=score_counts)
     return output
 
 
@@ -249,8 +297,8 @@ def score(client, args):
             "passes_high_only": passes_high_score(probability, cutoff)}
 
 
-def replay_options(command):
-    command.add_argument("--workers", type=int, default=6)
+def replay_options(command, workers):
+    command.add_argument("--workers", type=int, default=workers, help="同时处理的标的数，默认 %(default)s")
     command.add_argument("--entry-minutes", type=int, default=60)
     command.add_argument("--hold-minutes", type=int, help="可选的模拟持仓上限，省略时持有到策略出场或行情截止")
     command.add_argument("--fee-bps", type=float, default=5)
@@ -268,22 +316,24 @@ def parser():
     commands = argparse.ArgumentParser(description="GP 群单模型训练、回放及打分")
     commands.add_argument("--api-url", default=os.environ.get("GP_API_URL", "http://127.0.0.1:8080"))
     commands.add_argument("--kline-weight-per-second", type=float, default=24)
+    commands.add_argument("--market-requests-per-second", type=float, default=2,
+                          help="币安行情请求和重试共用的每秒请求数上限，默认 2")
     modes = commands.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("train", help="按时间训练、回测并写入 MySQL")
     run.add_argument("--start", type=date.fromisoformat, required=True)
     run.add_argument("--end", type=date.fromisoformat, required=True)
-    replay_options(run)
+    replay_options(run, workers=4)
     run.add_argument("--target-coverage", type=float, default=0.5, help="校准期高分筛选覆盖率上限，默认 0.5")
     run.add_argument("--size-threshold", type=float, default=0.5)
     run.add_argument("--high-notional", type=float, default=25)
     run.add_argument("--low-notional", type=float, default=12)
     run.add_argument("--no-positioning", dest="positioning", action="store_false")
-    pending = modes.add_parser("replay", help="仅回放所选批次未纳入的策略，输出到终端")
+    pending = modes.add_parser("replay", help="回放未纳入的策略，用已有模型评分并保存新批次")
     pending.add_argument("--run-id", type=uuid.UUID, help="对照批次，省略时使用最新批次")
     pending.add_argument("--symbol", type=market_symbol, help="按完整合约标的筛选，例如 BTCUSDT")
     pending.add_argument("--start", type=date.fromisoformat)
     pending.add_argument("--end", type=date.fromisoformat)
-    replay_options(pending)
+    replay_options(pending, workers=2)
     pending.set_defaults(entry_minutes=None, fee_bps=None, slippage_bps=None)
     single = modes.add_parser("score", help="从 MySQL 加载模型并为一笔群单打分")
     single.add_argument("--date", type=date.fromisoformat, default=datetime.now(SHANGHAI).date())
@@ -298,6 +348,8 @@ def main():
     args = input_parser.parse_args()
     if not math.isfinite(args.kline_weight_per_second) or args.kline_weight_per_second <= 0:
         input_parser.error("K 线每秒权重需要是正数")
+    if not math.isfinite(args.market_requests_per_second) or args.market_requests_per_second <= 0:
+        input_parser.error("行情每秒请求数需要是正数")
     if args.mode in ("train", "replay"):
         if any(cost is not None and (not math.isfinite(cost) or cost < 0)
                for cost in (args.fee_bps, args.slippage_bps)):
@@ -315,7 +367,7 @@ def main():
             input_parser.error("名义仓位必须是有限的有效数值")
         if not 0 < args.target_coverage < 1 or not 0 < args.size_threshold < 1:
             input_parser.error("覆盖率和仓位阈值必须介于 0 和 1 之间")
-    client = Client(args.api_url, args.kline_weight_per_second)
+    client = Client(args.api_url, args.kline_weight_per_second, args.market_requests_per_second)
     try:
         output = {"train": train, "replay": replay_unbacktested, "score": score}[args.mode](client, args)
     except (RuntimeError, ValueError, OSError) as error:

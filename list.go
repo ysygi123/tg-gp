@@ -24,6 +24,8 @@ type signalRow struct {
 	DateTime       *string         `json:"datetime"`
 	MessageID      int             `json:"messsage_id"`
 	Messages       json.RawMessage `json:"messages"`
+	RulePass       *passCount      `json:"channel_rule_pass"`
+	ModelPass      *passCount      `json:"channel_model_pass"`
 	Name           string          `json:"gp_name"`
 	SequenceScore  string          `json:"xuliezhuangtai_score"`
 	TechnicalScore string          `json:"jishupingji_score"`
@@ -408,6 +410,7 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 			return result, err
 		}
 		row.Messages = raw
+		row.RulePass, row.ModelPass = telegramPassCounts(raw)
 		row.Backtest = backtest
 		result.Items = append(result.Items, row)
 	}

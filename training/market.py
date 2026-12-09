@@ -43,12 +43,14 @@ def retryable(error):
     )
 
 
-def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
+def request(url, data=None, method=None, headers=None, max_bytes=40 << 20, *, limiter=None, kline_weight=0):
     # Match Go's HTTP transport: keep loopback direct and use explicit proxy
     # environment settings for other hosts.
     local = urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
     opener = DIRECT_HTTP if local else ENVIRONMENT_HTTP
     for attempt in range(4):
+        if limiter is not None:
+            limiter.wait(kline_weight)
         try:
             req = Request(url, data=data, method=method, headers=headers or {})
             with opener.open(req, timeout=30) as response:
@@ -78,16 +80,37 @@ def request(url, data=None, method=None, headers=None, max_bytes=40 << 20):
         time.sleep(delay + random.uniform(0, .5))
 
 
-class Client:
-    def __init__(self, base_url, kline_weight_per_second):
-        self.base_url = base_url.rstrip("/")
-        self.weight_per_second = kline_weight_per_second
-        self.slot_lock = threading.Lock()
-        self.next_slot = 0.0
+class MarketRequestLimiter:
+    def __init__(self, requests_per_second, kline_weight_per_second):
+        self.request_interval = 1 / requests_per_second
+        self.kline_weight_per_second = kline_weight_per_second
+        self.lock = threading.Lock()
+        self.next_request = 0.0
+        self.next_kline = 0.0
 
-    def json(self, path, query=None):
+    def wait(self, kline_weight):
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                next_slot = max(self.next_request, self.next_kline) if kline_weight else self.next_request
+                delay = next_slot - now
+                if delay <= 0:
+                    self.next_request = now + self.request_interval
+                    if kline_weight:
+                        self.next_kline = now + kline_weight / self.kline_weight_per_second
+                    return
+            time.sleep(delay)
+
+
+class Client:
+    def __init__(self, base_url, kline_weight_per_second, market_requests_per_second=2):
+        self.base_url = base_url.rstrip("/")
+        self.market_limiter = MarketRequestLimiter(market_requests_per_second, kline_weight_per_second)
+
+    def json(self, path, query=None, *, kline_weight=0):
         suffix = "?" + urlencode(query) if query else ""
-        return json.loads(request(self.base_url + path + suffix))
+        limiter = self.market_limiter if path.startswith("/api/market/") else None
+        return json.loads(request(self.base_url + path + suffix, limiter=limiter, kline_weight=kline_weight))
 
     def put(self, path, payload, content_type):
         return request(self.base_url + path, data=payload, method="PUT",
@@ -96,14 +119,8 @@ class Client:
     def get_blob(self, path):
         return request(self.base_url + path)
 
-    def limit_klines(self, count):
-        weight = 1 if count < 100 else 2
-        with self.slot_lock:
-            now = time.monotonic()
-            wait = max(0, self.next_slot - now)
-            self.next_slot = now + wait + weight / self.weight_per_second
-        if wait:
-            time.sleep(wait)
+    def market_archive(self, url, max_bytes):
+        return request(url, max_bytes=max_bytes, limiter=self.market_limiter)
 
 
 def floor(timestamp, interval):
@@ -175,12 +192,11 @@ class Market:
             if self.invalid_symbol:
                 return {}, False
             last_close = begin + count * step - 1
-            self.client.limit_klines(count)
             try:
                 data = self.client.json("/api/market/klines", {
                     "symbol": self.symbol, "interval": interval, "limit": count,
                     "start_time": begin, "end_time": last_close,
-                })
+                }, kline_weight=1 if count < 100 else 2)
             except ApiError as error:
                 if error.status == 400 and error.upstream_code == -1121:
                     self.invalid_symbol = True
@@ -227,7 +243,7 @@ class Market:
         step = BAR_MS[interval]
         url = f"{KLINE_ARCHIVE}/{frequency}/klines/{symbol}/{interval}/{symbol}-{interval}-{period}.zip"
         try:
-            blob = request(url, max_bytes=10 << 20)
+            blob = self.client.market_archive(url, max_bytes=10 << 20)
             rows = {}
             with zipfile.ZipFile(io.BytesIO(blob)) as archive:
                 members = archive.infolist()
@@ -295,7 +311,7 @@ class Market:
         symbol = quote(self.symbol, safe="")
         url = f"{ARCHIVE}/{symbol}/{symbol}-metrics-{day}.zip"
         try:
-            blob = request(url, max_bytes=2 << 20)
+            blob = self.client.market_archive(url, max_bytes=2 << 20)
         except ApiError as error:
             if error.status == 404:
                 return None

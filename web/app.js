@@ -8,7 +8,7 @@ const score = new Intl.NumberFormat("zh-CN", {
 const probability = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 const signedAmount = new Intl.NumberFormat("zh-CN", { signDisplay: "exceptZero", maximumFractionDigits: 2 });
 const runTime = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short", hour12: false,
+  timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hour12: false,
 });
 const signalTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hour12: false,
@@ -139,7 +139,8 @@ async function loadBacktests() {
       return;
     }
     byId("backtest-run").replaceChildren(...backtests.map((run) => {
-      const option = node("option", runTime.format(run.created_at * 1000) + " · " + run.id.slice(0, 8));
+      const type = run.settings?.replay ? "补回放" : "训练";
+      const option = node("option", runTime.format(run.created_at * 1000) + " · " + type + " · " + run.id.slice(0, 8));
       option.value = run.id;
       return option;
     }));
@@ -180,17 +181,22 @@ function selectBacktest(run) {
   }
   byId("backtest-rows").replaceChildren(...rows);
   const testStart = (report.test_start || "").slice(0, 10);
+  const replay = settings.replay;
   byId("backtest-period").textContent = [
-    testStart ? "测试期 " + testStart + " 至 " + settings.end_date : "",
+    "创建于 " + runTime.format(run.created_at * 1000) + "（北京时间）",
+    testStart ? (replay ? "沿用训练测试期 " : "测试期 ") + testStart + " 至 " + settings.end_date : "",
     (paired ? "共同测试样本 " : "测试样本 ") + number.format(samples) + " 笔",
-    "本批次回放 " + number.format(report.signal_count) + " 笔",
+    "批次共 " + number.format(report.signal_count) + " 笔",
+    replay && report.replay ? "新增回放 " + number.format(report.replay.signal_count) + " 笔"
+      + " · 来源 " + replay.base_run_id.slice(0, 8) + " · " + formatScope(replay) : "",
   ].filter(Boolean).join(" · ");
   byId("backtest-coverage").textContent = [
     "胜率按已结算单的扣成本后净收益为正计算",
     modelEntries.map(([key, name]) => {
       const reference = report.reference_score_counts?.[key];
       return name + "测试评分 " + number.format(report.variants[key].test.samples) + " 笔"
-        + (reference ? "、历史参考分 " + number.format(reference) + " 笔" : "");
+        + (reference ? "、参考分 " + number.format(reference) + " 笔" : "")
+        + (replay ? "（本次新增 " + number.format(report.replay?.reference_score_counts?.[key] ?? 0) + " 笔）" : "");
     }).join(" / "),
     settings.entry_minutes ? "入场有效期 " + settings.entry_minutes + " 分钟，"
       + (settings.hold_minutes ? "持仓上限 " + settings.hold_minutes + " 分钟" : "持仓按止盈或止损结束") : "",
@@ -495,6 +501,10 @@ function labeledCell(label, value, className = "numeric") {
   return cell;
 }
 
+function formatPassCount(count) {
+  return count ? count.passed + "/" + count.total : "—";
+}
+
 function renderRow(item, showBacktest) {
   const row = node("tr");
   row.setAttribute("role", "row");
@@ -524,6 +534,8 @@ function renderRow(item, showBacktest) {
   row.append(
     labeledCell("序列评分", score.format(item.xuliezhuangtai_score)),
     labeledCell("技术评分", score.format(item.jishupingji_score)),
+    labeledCell("规则通过", formatPassCount(item.channel_rule_pass)),
+    labeledCell("模型通过", formatPassCount(item.channel_model_pass)),
   );
   if (showBacktest) row.append(backtestScoreCell(item.backtest));
 
@@ -574,7 +586,7 @@ function backtestScoreCell(backtest) {
     const reason = !backtest ? "未纳入所选批次" : backtest.status === "invalid_market" ? "币安无可用合约"
       : backtest.status === "invalid_signal" ? "策略数据无效" : "缺少行情特征";
     const label = node("span", reason, "muted-score");
-    if (!backtest) label.title = "检查批次的日期范围。训练开始后导入的策略会在下一次训练时纳入。";
+    if (!backtest) label.title = "检查批次的日期范围。可通过补回放或训练把新导入的策略纳入新批次。";
     cell.append(label);
   }
   return cell;
@@ -591,12 +603,16 @@ function showDetails(item) {
     "消息 ID " + item.messsage_id,
     "记录 ID " + item.id,
   ].join("  ·  ");
+  byId("detail-pass-counts").replaceChildren(
+    node("dt", "规则通过"), node("dd", formatPassCount(item.channel_rule_pass)),
+    node("dt", "模型通过"), node("dd", formatPassCount(item.channel_model_pass)),
+  );
   const backtest = byId("detail-backtest");
   backtest.replaceChildren();
   backtest.hidden = !item.backtest;
   if (item.backtest) {
     const result = item.backtest;
-    const stats = node("dl", "", "backtest-detail-grid");
+    const stats = node("dl", "", "detail-grid");
     const entries = [
       ["回放状态", replayStates[result.status] || result.status],
       ["回测止损", result.stop_hit === true ? "已触发" : result.stop_hit === false ? "未触发" : "—"],

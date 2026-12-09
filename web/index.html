@@ -157,6 +157,8 @@
           <th scope="col" class="numeric">TP3</th>
           <th scope="col" class="numeric">序列评分</th>
           <th scope="col" class="numeric">技术评分</th>
+          <th scope="col" class="numeric" title="Telegram 原文中的通过数 / 总数">规则通过</th>
+          <th scope="col" class="numeric" title="Telegram 原文中的通过数 / 总数">模型通过</th>
           <th scope="col" class="numeric" id="backtest-score-header" hidden>成交后净赚概率</th>
           <th scope="col">结果</th>
           <th scope="col" title="按全部日期统计该标的">标的历史胜率 / 止损率</th>
@@ -212,6 +214,7 @@
       <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
     </div>
     <div id="detail-meta" class="detail-meta"></div>
+    <dl id="detail-pass-counts" class="detail-grid detail-pass-counts" aria-label="Telegram 原文通过数量"></dl>
     <section id="detail-backtest" class="detail-backtest" aria-label="回测详情" hidden></section>
     <h3>Telegram 原文</h3>
     <pre id="detail-text"></pre>

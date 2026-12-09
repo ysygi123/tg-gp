@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +24,11 @@ type telegramMessage struct {
 	Date    string          `json:"date"`
 	ReplyTo int             `json:"reply_to_message_id"`
 	Text    json.RawMessage `json:"text"`
+}
+
+type passCount struct {
+	Passed int `json:"passed"`
+	Total  int `json:"total"`
 }
 
 type signal struct {
@@ -61,6 +67,7 @@ type importBatch struct {
 }
 
 const number = `[+-]?[0-9]+(?:\.[0-9]+)?`
+const passCountPattern = `[\s\p{Z}]*[（(][\s\p{Z}]*([0-9]+)[\s\p{Z}]*/[\s\p{Z}]*([0-9]+)[\s\p{Z}]*[）)]`
 
 var (
 	signalHeader = regexp.MustCompile(`^[^\p{L}\p{N}]*做[多空][ \t]*([A-Za-z0-9][A-Za-z0-9._/\-]{0,63})[ \t]*$`)
@@ -68,6 +75,8 @@ var (
 	stopLine     = regexp.MustCompile(`(?m)^(?:📛\x{FE0F}?)?止损[：:][ \t]*(` + number + `)`)
 	targetLine   = regexp.MustCompile(`(?m)^🎯\x{FE0F}?[ \t]*(` + number + `)`)
 	scoreLine    = regexp.MustCompile(`评分[：: \t]*(` + number + `)`)
+	rulePass     = regexp.MustCompile(`规则通过` + passCountPattern)
+	modelPass    = regexp.MustCompile(`模型通过` + passCountPattern)
 
 	replyTicker = regexp.MustCompile(`^#[^ \t]+[ \t]+`)
 	targetReply = regexp.MustCompile(`(?i)^take[- ]profit target ([123])\b`)
@@ -166,15 +175,39 @@ func telegramText(raw json.RawMessage) (string, error) {
 	return text.String(), nil
 }
 
-func telegramDirection(raw json.RawMessage) string {
+func telegramMessageText(raw json.RawMessage) (string, error) {
 	if len(raw) > 0 && raw[0] == '{' {
 		var message telegramMessage
 		if err := json.Unmarshal(raw, &message); err != nil {
-			return ""
+			return "", err
 		}
 		raw = message.Text
 	}
-	text, err := telegramText(raw)
+	return telegramText(raw)
+}
+
+func telegramPassCounts(raw json.RawMessage) (rule, model *passCount) {
+	text, err := telegramMessageText(raw)
+	if err != nil {
+		return nil, nil
+	}
+	return parsePassCount(rulePass.FindStringSubmatch(text)), parsePassCount(modelPass.FindStringSubmatch(text))
+}
+
+func parsePassCount(match []string) *passCount {
+	if match == nil {
+		return nil
+	}
+	passed, passedErr := strconv.Atoi(match[1])
+	total, totalErr := strconv.Atoi(match[2])
+	if passedErr != nil || totalErr != nil || total == 0 || passed > total {
+		return nil
+	}
+	return &passCount{Passed: passed, Total: total}
+}
+
+func telegramDirection(raw json.RawMessage) string {
+	text, err := telegramMessageText(raw)
 	if err != nil {
 		return ""
 	}

@@ -168,9 +168,10 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 10px
 .detail-dialog { width: min(570px, calc(100% - 32px)); }
 .detail-meta { color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 17px; }
 .detail-backtest { margin-bottom: 16px; padding: 12px; background: #f6f6fb; border-radius: 9px; }
-.backtest-detail-grid { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 13px; }
-.backtest-detail-grid dt { color: var(--quiet); }
-.backtest-detail-grid dd { margin: 0; font-variant-numeric: tabular-nums; }
+.detail-grid { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 13px; }
+.detail-grid dt { color: var(--quiet); }
+.detail-grid dd { margin: 0; font-variant-numeric: tabular-nums; }
+.detail-pass-counts { margin-bottom: 16px; }
 .detail-dialog h3 { font-size: 13px; margin-bottom: 7px; }
 .detail-dialog pre { margin: 0; padding: 15px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f6fb; border-radius: 9px; font: 13px/1.65 ui-monospace, monospace; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -28,6 +28,7 @@
 - `today` 是北京时间的当前日期。`start_date`、`end_date` 是实际查询边界。查询全部日期时两个边界为空字符串，并返回 `all_dates: true`。标的搜索回显规范化后的 `symbol`，精确匹配时还返回 `symbol_exact: true`。
 - `page`、`page_size`、`total` 是分页信息。全量返回时 `page` 为 `1`，`page_size` 等于 `total`。`take_profit`、`stop_loss` 分别统计所有匹配策略中至少有一个 `is_tp1`、`is_tp2` 或 `is_tp3` 为 `1` 的条数，以及 `is_fail` 为 `1` 的条数。两项汇总都包含符合条件的取消记录。
 - `items` 是本页的策略记录，无记录时为 `[]`。消息 ID 使用数据库现有拼写 `messsage_id`，取消状态使用 `is_cancle`。`messages` 是 JSON 原文，价格和评分以十进制字符串返回。`is_fail` 可为 `null`。
+- `items[].channel_rule_pass` 和 `items[].channel_model_pass` 分别是 Telegram 原文中的规则通过和模型通过数量，格式为 `{"passed":1,"total":2}`。原文未注明有效计数时返回 `null`。列表看板、标的历史列表和单条详情显示为 `1/2`，缺失时显示 `—`。字段与回测批次无关。
 - `items[].symbol_history_stats` 是当前行标的在全部日期内的统计。服务批量查询本页出现的标的，使用与统计看板相同的计数字段。列表的日期、分页和回测批次筛选只决定展示哪些策略行。页面按 `[0%, 20%)`、`[20%, 40%)`、`[40%, 60%)`、`[60%, 80%)`、`[80%, 100%]` 分别显示白、绿、蓝、紫、红色，分母为零时显示 `—`。
 - 顶层 `symbol_stats` 在使用 `symbol` 搜索且有匹配时返回，按标的汇总当前查询范围内所有页。每项包含 `gp_name` 和下文的计数字段。
 - `symbol_exact=1` 时返回 `direction_stats`。`long`、`short` 分别统计 Telegram 原文首行明确标有「做多」「做空」的记录，范围覆盖全部匹配页。`unknown_count` 是方向未识别的未取消策略数。点击统计表里的标的名称会打开全部日期的精确查询，并沿用列表的分页和单条详情。
@@ -122,14 +123,15 @@ curl --fail-with-body 'http://127.0.0.1:8080/api/backtests'
 | --- | --- |
 | `GET /api/ml/cache/{series}/{symbol}/{start}` | 读取已缓存的 gzip 行情块。成功返回 `200` 和 `application/octet-stream`，缓存缺失返回 `404` |
 | `PUT /api/ml/cache/{series}/{symbol}/{start}` | 写入 gzip 行情块，重复键覆盖。请求体上限 1 MiB，成功返回 `204` |
-| `PUT /api/ml/runs/{run}` | 保存回测设置、报告、模型和逐单明细，并在同一个事务内回写满足条件的止损。成功返回 `201` 与 `id`、`stop_loss_updated` |
-| `GET /api/ml/runs/{run}` | 返回 `id`、完整的 `settings` 和 `report`。批次不存在返回 `404` |
+| `PUT /api/ml/runs/{run}` | 保存回测设置、报告、模型和逐单明细，并在同一个事务内回写满足条件的止损。成功返回 `201` 与 `id`、Unix 秒 `created_at`、`stop_loss_updated` |
+| `GET /api/ml/runs/{run}` | 返回 `id`、`created_at`、完整的 `settings` 和 `report`。批次不存在返回 `404` |
 | `GET /api/ml/runs/{run}/models/{variant}` | 下载指定模型的二进制产物，成功返回 `200` 和 `application/octet-stream`。找不到模型返回 `404` |
 | `PUT /api/ml/runs/{run}/stops` | 按已保存批次补写止损，无需请求体。成功返回 `200` 与 `id`、`stop_loss_updated`。批次不存在返回 `404` |
 
 - 行情缓存键由 `series`、`symbol`、`start` 组成。`series` 支持 `kline-1m`、`kline-5m`、`kline-1h`、`ratios-5m`。`symbol` 使用合约标的，最多 64 个字符，支持字母、数字和下划线，首字符为字母或数字。`start` 是非负的 Unix 毫秒块起点。
 - 写入回测批次及补写止损要求 `{run}` 使用小写 UUID 格式。保存批次的 JSON 请求体包含 `settings`、`report`、`models` 和 `signals`，上限 32 MiB。`models` 的键为 `klines`、`positioning` 或 `channel`，值为 Base64 编码的模型文件，每个文件解码后上限 8 MiB。`signals` 每项包含 `signal_id`、`signal_ms`、`symbol`、`status`、`net_return` 和 `detail`。其中 `signal_id` 对应该策略的 `gp_data.id`，在同一批次内唯一，`signal_ms` 以 Unix 毫秒表示，`net_return` 可为 `null`。
 - 同一批次 ID 重传字节完全相同的请求体返回 `200`，`stop_loss_updated` 为 `0`。同一 ID 提交不同内容返回 `409`。回写仅为已结算的原始止损策略设置 `is_fail=1`，要求标的和入场、止损、止盈点位与回放记录匹配。保本退出另有状态，重复补写只返回新增的止损标记数。 [回放与止损口径](docs/strategy-training.md#回放和训练口径)
+- 补回放提交 `base_run_id` 和新增的 `signals`，模型与原有明细由服务端在同一事务中复制到新批次。增量和来源包含同一条策略时返回 `409`。默认以最新批次补回放时，提交 `require_latest: true`，若写入前出现更新批次则返回 `409`。补回放版本保留原训练测试指标，新增参考分数量与回放日期见 `report.replay` 和 `settings.replay`。
 - 训练接口的格式、路径参数或单个模型校验失败返回 `400`，请求体超过接口上限返回 `413`，数据库操作失败返回 `500`。
 
 ## 币安合约行情

@@ -72,6 +72,19 @@ def predict_rows(bundle, rows):
     return predict(bundle, matrix(rows, bundle["features"]), [strategy_type(row) for row in rows])
 
 
+def score_references(bundle, rows, variant):
+    required = set(bundle["features"])
+    reference = [
+        row for row in rows
+        if variant not in row["detail"].get("scores", {})
+        and required.issubset(row["detail"].get("features") or {})
+    ]
+    if reference:
+        for row, probability in zip(reference, predict_rows(bundle, reference)):
+            row["detail"].setdefault("reference_scores", {})[variant] = float(probability)
+    return len(reference)
+
+
 def calibrate(estimator, rows, names, training_win_rates):
     raw = model_logits(estimator, matrix(rows, names))
     kinds = [strategy_type(row) for row in rows]
@@ -346,17 +359,7 @@ def train_models(rows, settings):
         for row, score in zip(scored, scores):
             row["detail"].setdefault("scores", {})[variant] = float(score)
 
-        required_features = set(names)
-        reference = [
-            row for row in rows
-            if variant not in row["detail"].get("scores", {})
-            and required_features.issubset(row["detail"].get("features") or {})
-        ]
-        if reference:
-            probabilities = predict_rows(bundle, reference)
-            for row, probability in zip(reference, probabilities):
-                row["detail"].setdefault("reference_scores", {})[variant] = float(probability)
-        report["reference_score_counts"][variant] = len(reference)
+        report["reference_score_counts"][variant] = score_references(bundle, rows, variant)
 
         args = (cutoffs, settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
         metrics = {"high_only_cutoffs": cutoffs, "high_only_validation": validation,

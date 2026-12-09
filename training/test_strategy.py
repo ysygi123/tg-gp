@@ -1,13 +1,15 @@
 import io
+import json
 import unittest
 from contextlib import redirect_stderr
 from dataclasses import replace
-from datetime import datetime
-from unittest.mock import patch
+from datetime import date, datetime
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
-from .__main__ import analyze_symbol
+from .__main__ import analyze_symbol, parser, replay_unbacktested
 from .channel import parse_channel
-from .market import ApiError, DAY, HOUR, MINUTE, Market
+from .market import ApiError, Client, DAY, HOUR, MINUTE, Market
 from .model import fit, predict_rows, select_high_score_cutoffs, split_rows, strategy_stats, train_models
 from .strategy import (CONTRACT_ADJUSTMENTS, FEATURES, ContractAdjustment, ReplayRules, SHANGHAI, Signal,
                        closed_candles, features, hourly_feature_start, positioning_features, replay, signal_sequence)
@@ -36,17 +38,49 @@ class StrategyTest(unittest.TestCase):
         self.rules = ReplayRules(entry_minutes=2, hold_minutes=3, fee_bps=0, slippage_bps=0)
 
     def test_targeted_replay_preserves_covered_signals_for_repeat_detection(self):
-        channel = {"kind": "range", "format": "basic", "reported_model": None, "reported_rule": None}
+        channel = {"kind": "range", "format": "basic", "reported_model": None, "reported_rule": None, "features": {}}
         first = replace(self.signal, channel=channel)
         second = replace(first, id=2, original_ms=MINUTE, available_ms=MINUTE + 10)
-        with patch("training.__main__.features") as make_features:
+        with patch("training.__main__.features", return_value={"test_feature": 1}) as make_features:
             rows, failures = analyze_symbol(None, first.symbol, [first, second], 0, HOUR,
                                             self.rules, False, {second.id})
         self.assertEqual([row["signal_id"] for row in rows], [second.id])
         self.assertEqual(rows[0]["status"], "repeat_within_hour")
         self.assertEqual(rows[0]["detail"]["first_signal_id"], first.id)
         self.assertEqual(failures, [])
-        make_features.assert_not_called()
+        self.assertEqual(rows[0]["detail"]["features"], {"test_feature": 1})
+        make_features.assert_called_once()
+
+    def test_replay_saves_reference_scores_in_a_new_batch(self):
+        client = Mock()
+        base_id = "11111111-1111-4111-8111-111111111111"
+        new_id = "22222222-2222-4222-8222-222222222222"
+        missing = {"id": 1, "gp_name": "BTCUSDT", "date": date(2026, 11, 1).isoformat()}
+        test = {"samples": 100}
+        client.json.return_value = {"settings": {}, "report": {"signal_count": 100,
+                                    "variants": {"klines": {"test": test}}}}
+        client.put.return_value = json.dumps({"id": new_id, "created_at": 1793534400}).encode()
+        row = {"signal_id": 1, "signal_ms": 0, "symbol": "BTCUSDT", "status": "pending",
+               "net_return": None, "detail": {"features": {"long": 1}}}
+        with patch("training.__main__.read_signal_page", side_effect=[
+                {"backtest_run_id": base_id, "unbacktested": True, "items": [missing]}, {"items": [missing]}]), \
+                patch("training.__main__.group_signals", return_value=({"BTCUSDT": [self.signal]}, [])), \
+                patch("training.__main__.load_replay_models", return_value={"klines": {"features": ["long"]}}), \
+                patch("training.__main__.analyze_symbols", return_value=([row], [])), \
+                patch("training.model.predict_rows", return_value=[0.72]), redirect_stderr(io.StringIO()):
+            result = replay_unbacktested(client, parser().parse_args(["replay"]))
+
+        path, body, content_type = client.put.call_args.args
+        self.assertTrue(path.startswith("/api/ml/runs/"))
+        self.assertEqual(content_type, "application/json")
+        payload = json.loads(body)
+        self.assertEqual(payload["base_run_id"], base_id)
+        self.assertTrue(payload["require_latest"])
+        self.assertEqual(payload["signals"][0]["detail"]["reference_scores"], {"klines": 0.72})
+        self.assertEqual(payload["report"]["signal_count"], 101)
+        self.assertEqual(payload["report"]["variants"]["klines"]["test"], test)
+        self.assertEqual(result["run_id"], new_id)
+        self.assertEqual(result["created_at"], 1793534400)
 
     def test_uses_only_completed_input_bars_and_lagged_ratios(self):
         bars = MarketFixture({0: "closed", 5 * MINUTE: "in progress"})
@@ -216,10 +250,7 @@ class StrategyTest(unittest.TestCase):
             def get_blob(self, path):
                 raise ApiError(404, "无缓存")
 
-            def limit_klines(self, count):
-                pass
-
-            def json(self, path, query):
+            def json(self, path, query, *, kline_weight):
                 stamp = query["start_time"]
                 if stamp == 0:
                     raise ApiError(504, "超时")
@@ -237,6 +268,34 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(list(bars), [8 * HOUR])
         self.assertTrue(market.candle_unavailable("1m", 0))
         self.assertEqual(client.cached, [f"/api/ml/cache/kline-1m/BTCUSDT/{8 * HOUR}"])
+
+    def test_market_retries_share_rate_limit_with_archive_and_rest(self):
+        client = Client("http://127.0.0.1:8080", kline_weight_per_second=1)
+        now = 0.0
+        attempts = []
+
+        def sleep(delay):
+            nonlocal now
+            now += delay
+
+        def open_request(req, timeout):
+            attempts.append(now)
+            if len(attempts) == 1:
+                raise HTTPError(req.full_url, 429, "限流", {"Retry-After": "0"}, io.BytesIO(b"{}"))
+            return io.BytesIO(b"{}")
+
+        with patch("training.market.time.monotonic", side_effect=lambda: now), \
+                patch("training.market.time.sleep", side_effect=sleep), \
+                patch("training.market.random.uniform", return_value=0), \
+                patch("training.market.DIRECT_HTTP.open", side_effect=open_request), \
+                patch("training.market.ENVIRONMENT_HTTP.open", side_effect=open_request):
+            client.market_archive("https://data.binance.vision/test.zip", max_bytes=1024)
+            client.get_blob("/api/ml/cache/kline-1m/BTCUSDT/0")
+            client.json("/api/market/klines", kline_weight=2)
+            client.json("/api/market/top-long-short-account-ratio")
+            client.json("/api/market/klines", kline_weight=1)
+
+        self.assertEqual(attempts, [0.0, 0.5, 0.5, 1.0, 1.5, 3.0])
 
     def test_outcome_crossing_validation_boundary_is_not_trained(self):
         start = int(datetime(2026, 11, 1, tzinfo=SHANGHAI).timestamp() * 1000)
