@@ -74,6 +74,8 @@ h1 { font-size: clamp(27px, 4vw, 38px); line-height: 1.18; font-weight: 780; let
 .signal-summary-table tbody + tbody tr:first-child > * { border-top-color: var(--line); }
 .signal-summary-table tbody:first-of-type { background: #faf9ff; font-weight: 650; }
 .signal-summary-table td, .signal-summary-table tbody th { padding-block: 7px; }
+.win-rate-table tfoot { background: #faf9ff; font-weight: 650; }
+.win-rate-table tfoot th { position: static; background: transparent; color: var(--ink); }
 #signal-summary[aria-busy="true"] .signal-summary-table { opacity: .48; }
 .backtest-score-cell { min-width: 112px; }
 .model-score { display: block; white-space: nowrap; color: var(--accent); font-size: 12px; }
@@ -130,6 +132,7 @@ tbody tr:hover { background: #fbfaff; }
 .timestamp { color: #525c72; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .timestamp .clock { display: block; margin-top: 2px; font-size: 12px; color: var(--quiet); }
 .symbol { font-weight: 730; overflow-wrap: anywhere; }
+.strategy-type { color: var(--quiet); font-size: 11px; font-weight: 650; white-space: nowrap; }
 .direction { margin-top: 3px; font-size: 11px; font-weight: 650; }
 .long { color: var(--green); }
 .short { color: var(--red); }

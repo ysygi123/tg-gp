@@ -28,6 +28,7 @@
 - `today` 是北京时间的当前日期。`start_date`、`end_date` 是实际查询边界。查询全部日期时两个边界为空字符串，并返回 `all_dates: true`。标的搜索回显规范化后的 `symbol`，精确匹配时还返回 `symbol_exact: true`。
 - `page`、`page_size`、`total` 是分页信息。全量返回时 `page` 为 `1`，`page_size` 等于 `total`。`take_profit`、`stop_loss` 分别统计所有匹配策略中至少有一个 `is_tp1`、`is_tp2` 或 `is_tp3` 为 `1` 的条数，以及 `is_fail` 为 `1` 的条数。两项汇总都包含符合条件的取消记录。
 - `items` 是本页的策略记录，无记录时为 `[]`。消息 ID 使用数据库现有拼写 `messsage_id`，取消状态使用 `is_cancle`。`messages` 是 JSON 原文，价格和评分以十进制字符串返回。`is_fail` 可为 `null`。
+- `items[].strategy_type` 表示策略类型，`range` 为震荡策略，`trend` 为趋势策略。优先使用 Telegram 原文标注，未标注时按配置的止盈点数量识别，两档为震荡，三档为趋势，其余返回 `null`。列表看板和标的历史列表在标的名称后显示该类型。
 - `items[].channel_rule_pass` 和 `items[].channel_model_pass` 分别是 Telegram 原文中的规则通过和模型通过数量，格式为 `{"passed":1,"total":2}`。原文未注明有效计数时返回 `null`。列表看板、标的历史列表和单条详情显示为 `1/2`，缺失时显示 `—`。字段与回测批次无关。
 - `items[].symbol_history_stats` 是当前行标的在全部日期内的统计。服务批量查询本页出现的标的，使用与统计看板相同的计数字段。列表的日期、分页和回测批次筛选只决定展示哪些策略行。页面按 `[0%, 20%)`、`[20%, 40%)`、`[40%, 60%)`、`[60%, 80%)`、`[80%, 100%]` 分别显示白、绿、蓝、紫、红色，分母为零时显示 `—`。
 - 顶层 `symbol_stats` 在使用 `symbol` 搜索且有匹配时返回，按标的汇总当前查询范围内所有页。每项包含 `gp_name` 和下文的计数字段。

@@ -27,6 +27,7 @@ type signalRow struct {
 	RulePass       *passCount      `json:"channel_rule_pass"`
 	ModelPass      *passCount      `json:"channel_model_pass"`
 	Name           string          `json:"gp_name"`
+	StrategyType   *string         `json:"strategy_type"`
 	SequenceScore  string          `json:"xuliezhuangtai_score"`
 	TechnicalScore string          `json:"jishupingji_score"`
 	AIScore        string          `json:"ai_score"`
@@ -42,6 +43,15 @@ type signalRow struct {
 	IsCancel       int             `json:"is_cancle"`
 	Backtest       json.RawMessage `json:"backtest,omitempty"`
 	HistoryStats   *outcomeCounts  `json:"symbol_history_stats,omitempty"`
+}
+
+func (row *signalRow) setMessageFields(raw json.RawMessage, targetCount int) {
+	row.Messages = raw
+	text, _ := telegramMessageText(raw)
+	row.RulePass, row.ModelPass = passCountsFromText(text)
+	if strategyType := strategyFromText(text, targetCount); strategyType != "" {
+		row.StrategyType = &strategyType
+	}
 }
 
 type signalScope struct {
@@ -362,7 +372,8 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 	query := `
 		SELECT g.id, g.date, g.datetime, g.messsage_id, g.messages, g.gp_name,
 		       g.xuliezhuangtai_score, g.jishupingji_score, g.ai_score,
-		       g.is_fail, g.tp1, g.tp2, g.tp3, g.zs, g.rc, g.is_tp1, g.is_tp2, g.is_tp3, g.is_cancle`
+		       g.is_fail, g.tp1, g.tp2, g.tp3, g.zs, g.rc, g.is_tp1, g.is_tp2, g.is_tp3, g.is_cancle,
+		       ` + targetCountSQL
 	var args []any
 	if includeBacktest {
 		query += `, IF(b.signal_id IS NULL, NULL, JSON_OBJECT(
@@ -411,9 +422,10 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 	for rows.Next() {
 		var row signalRow
 		var raw []byte
+		var targetCount int
 		fields := []any{&row.ID, &row.Date, &row.DateTime, &row.MessageID, &raw, &row.Name,
 			&row.SequenceScore, &row.TechnicalScore, &row.AIScore, &row.IsFail, &row.TP1, &row.TP2,
-			&row.TP3, &row.Stop, &row.Entry, &row.IsTP1, &row.IsTP2, &row.IsTP3, &row.IsCancel}
+			&row.TP3, &row.Stop, &row.Entry, &row.IsTP1, &row.IsTP2, &row.IsTP3, &row.IsCancel, &targetCount}
 		var backtest []byte
 		if includeBacktest {
 			fields = append(fields, &backtest)
@@ -421,8 +433,7 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 		if err := rows.Scan(fields...); err != nil {
 			return result, err
 		}
-		row.Messages = raw
-		row.RulePass, row.ModelPass = telegramPassCounts(raw)
+		row.setMessageFields(raw, targetCount)
 		row.Backtest = backtest
 		result.Items = append(result.Items, row)
 	}
@@ -471,6 +482,8 @@ func queryPageSymbolStats(ctx context.Context, tx *sql.Tx, items []signalRow) ([
 type symbolStatsQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
+
+const targetCountSQL = `IF(g.tp1 <> 0, 1, 0) + IF(g.tp2 <> 0, 1, 0) + IF(g.tp3 <> 0, 1, 0)`
 
 const outcomeFlags = `
 	IF(is_cancle = 0, 1, 0) AS included,

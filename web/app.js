@@ -31,6 +31,10 @@ mountSignalResults(byId("history-results"), "history-");
 const filter = byId("filter");
 const statsFilter = byId("stats-filter");
 const statsBoard = byId("stats-board");
+const winRateFilter = byId("win-rate-filter");
+const winRateBoard = byId("win-rate-board");
+const winRateContent = byId("win-rate-content");
+const winRateStatus = byId("win-rate-status");
 const listStats = byId("symbol-stats");
 const signalSummary = byId("signal-summary");
 const summaryContent = byId("signal-summary-content");
@@ -57,6 +61,8 @@ let activePage = 1;
 let controller;
 let activeStatsQuery = { all_dates: "1" };
 let statsController;
+let activeWinRateQuery = {};
+let winRateController;
 let listStatsSort = {};
 let boardStatsSort = {};
 let historySymbol;
@@ -78,8 +84,9 @@ function mountSignalResults(container, prefix = "") {
   container.append(content);
 }
 
-function mountScopeFields(form, mode, prefix = "") {
+function mountScopeFields(form, mode, { prefix = "", includeSymbol = true } = {}) {
   const fields = byId("scope-fields").content.cloneNode(true);
+  if (!includeSymbol) fields.querySelector(".symbol-field").remove();
   for (const field of fields.querySelectorAll("[id]")) field.id = prefix + field.id;
   for (const label of fields.querySelectorAll("label[for]")) label.htmlFor = prefix + label.htmlFor;
   form.prepend(fields);
@@ -109,7 +116,7 @@ function scopeQuery(form) {
     query.start_date = start_date.value;
     query.end_date = end_date.value;
   } else if (date.value) query.date = date.value;
-  if (symbol.value.trim()) query.symbol = symbol.value.trim();
+  if (symbol?.value.trim()) query.symbol = symbol.value.trim();
   return query;
 }
 
@@ -315,6 +322,54 @@ async function loadStatistics() {
   }
 }
 
+async function loadWinRateStats() {
+  winRateController?.abort();
+  const request = new AbortController();
+  winRateController = request;
+  const period = byId("win-rate-period");
+  const params = new URLSearchParams(activeWinRateQuery);
+  if (selectedBacktest) params.set("backtest_run_id", selectedBacktest.id);
+  winRateContent.hidden = true;
+  period.textContent = "";
+  setTableStatus(winRateStatus, "正在读取胜率统计…");
+
+  try {
+    const data = await fetchJSON("/api/gp-data/win-rate-stats?" + params, { signal: request.signal });
+    if (request.signal.aborted) return;
+    fillFilterDates(winRateFilter, data.today);
+    const total = data.overall.all.total;
+    period.textContent = formatScope(data) + " · " + number.format(total) + " 笔策略";
+    setTableStatus(winRateStatus, total ? "" : "当前查询暂无策略记录。");
+    if (total) renderWinRateStats(data);
+  } catch (error) {
+    if (!request.signal.aborted) setTableStatus(winRateStatus, error.message, true);
+  }
+}
+
+function renderWinRateStats(data) {
+  byId("win-rate-note").textContent = "按标的全部日期的历史 TP1 胜率分档，触达 TP1 即为命中。各档区间包含下限，最后一档也包含 100%。"
+    + " 各档止盈率按设置该档的未取消策略计算，止损率按未取消策略计算，取消率按全部策略计算。";
+  const run = backtests.find((item) => item.id === data.backtest_run_id);
+  const batch = run ? runTime.format(run.created_at * 1000) + " · " + run.id.slice(0, 8) : data.backtest_run_id?.slice(0, 8);
+  const eligible = "采用 K 线版、K 线＋大户版和群单特征版的逐单分数，优先取测试分，其余取参考分。";
+  byId("win-rate-model-note").textContent = batch
+    ? "回测批次 " + batch + "。" + eligible + (data.missing_scores ? " 缺少三版完整分数 " + number.format(data.missing_scores) + " 笔。" : "")
+    : "暂无回测批次可提供模型分。";
+
+  for (const kind of ["all", "qualified"]) {
+    const section = byId("win-rate-" + kind);
+    const rows = data.bands.map((band, index) => {
+      const label = node("span", index * 20 + "–" + (index + 1) * 20 + "%", "rate-badge");
+      label.dataset.band = index;
+      return signalGroupRow(label, band[kind]);
+    });
+    if (data.no_history[kind].total) rows.push(signalGroupRow("无历史 TP1 样本", data.no_history[kind]));
+    section.querySelector("tbody").replaceChildren(...rows);
+    section.querySelector("tfoot").replaceChildren(signalGroupRow("合计", data.overall[kind]));
+  }
+  winRateContent.hidden = false;
+}
+
 function renderPage(data) {
   byId("metric-total").textContent = number.format(data.total);
   byId("metric-profit").textContent = number.format(data.take_profit);
@@ -329,6 +384,16 @@ function renderPage(data) {
   renderSignalResults(data);
 }
 
+function signalGroupRow(label, item) {
+  const row = node("tr");
+  const name = node("th");
+  name.scope = "row";
+  name.append(label);
+  row.append(name, node("td", number.format(item.total), "numeric"),
+    ...outcomeRateCells(item), rateCell(item.cancel_count, item.total));
+  return row;
+}
+
 function renderSignalSummary(summary) {
   const { overall, by_direction: sides, by_strategy: kinds, by_strategy_direction: combined } = summary;
   const groups = {
@@ -341,14 +406,7 @@ function renderSignalSummary(summary) {
     ],
   };
   for (const [group, entries] of Object.entries(groups)) {
-    const rows = entries.map(([label, item]) => {
-      const row = node("tr");
-      const name = node("th", label);
-      name.scope = "row";
-      row.append(name, node("td", number.format(item.total), "numeric"),
-        ...outcomeRateCells(item), rateCell(item.cancel_count, item.total));
-      return row;
-    });
+    const rows = entries.map(([label, item]) => signalGroupRow(label, item));
     byId("signal-summary-" + group).replaceChildren(...rows);
   }
   const unknownDirection = overall.total - sides.long.total - sides.short.total;
@@ -564,6 +622,10 @@ function renderRow(item, showBacktest) {
   const timestamp = node("td", item.date, "timestamp");
   if (time) timestamp.append(node("span", time, "clock"));
   const symbol = node("td", item.gp_name || "—", "symbol");
+  const strategy = strategyNames[item.strategy_type];
+  const strategyLabel = node("span", strategy ? " · " + strategy + "策略" : " · —", "strategy-type");
+  strategyLabel.title = strategy ? "策略类型" : "策略类型未识别";
+  symbol.append(strategyLabel);
   const [firstLine] = messageText(item.messages).split("\n", 1);
   if (firstLine.includes("做多")) symbol.append(node("div", "做多", "direction long"));
   if (firstLine.includes("做空")) symbol.append(node("div", "做空", "direction short"));
@@ -754,6 +816,11 @@ statsFilter.addEventListener("submit", (event) => {
   activeStatsQuery = scopeQuery(statsFilter);
   loadStatistics();
 });
+winRateFilter.addEventListener("submit", (event) => {
+  event.preventDefault();
+  activeWinRateQuery = scopeQuery(winRateFilter);
+  loadWinRateStats();
+});
 byId("today").addEventListener("click", () => {
   if (!pageSize.reportValidity()) return;
   filter.elements.mode.value = "day";
@@ -829,6 +896,7 @@ importForm.addEventListener("submit", async (event) => {
     importResult.hidden = false;
     load();
     if (!statsBoard.hidden) loadStatistics();
+    if (!winRateBoard.hidden) loadWinRateStats();
   } catch (error) {
     showImportMessage(error.message, true);
   } finally {
@@ -854,6 +922,7 @@ for (const tab of tabs) {
       byId(item.getAttribute("aria-controls")).hidden = !selected;
     }
     if (!statsBoard.hidden) loadStatistics();
+    if (!winRateBoard.hidden) loadWinRateStats();
   });
 }
 
@@ -878,7 +947,15 @@ boardTabs.addEventListener("keydown", (event) => {
 mobileTabs.addEventListener("change", updateTabOrientation);
 updateTabOrientation();
 mountScopeFields(filter, "day");
-mountScopeFields(statsFilter, "all", "stats-");
+mountScopeFields(statsFilter, "all", { prefix: "stats-" });
+mountScopeFields(winRateFilter, "day", { prefix: "win-rate-", includeSymbol: false });
+for (const kind of ["all", "qualified"]) {
+  const section = byId("win-rate-" + kind);
+  const content = byId("win-rate-table").content.cloneNode(true);
+  content.firstElementChild.setAttribute("aria-labelledby", section.getAttribute("aria-labelledby"));
+  content.querySelector("table").setAttribute("aria-describedby", section.querySelector(".report-message").id);
+  section.append(content);
+}
 mountSymbolStats(listStats, (field) => {
   listStatsSort = nextStatsSort(listStatsSort, field);
   load(activePage);

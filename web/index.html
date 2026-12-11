@@ -23,6 +23,7 @@
     <div class="board-tabs" id="board-tabs" role="tablist" aria-label="策略看板" aria-orientation="vertical">
       <button id="list-tab" type="button" role="tab" aria-controls="list-board" aria-selected="true">列表看板</button>
       <button id="stats-tab" type="button" role="tab" aria-controls="stats-board" aria-selected="false" tabindex="-1">统计看板</button>
+      <button id="win-rate-tab" type="button" role="tab" aria-controls="win-rate-board" aria-selected="false" tabindex="-1">胜率统计</button>
     </div>
 
     <div id="list-board" class="board-panel" role="tabpanel" aria-labelledby="list-tab">
@@ -134,8 +135,54 @@
         <div id="board-symbol-stats" class="symbol-stats" hidden></div>
       </section>
     </div>
+    <div id="win-rate-board" class="board-panel" role="tabpanel" aria-labelledby="win-rate-tab" hidden>
+      <div class="page-heading">
+        <h1>胜率统计</h1>
+        <div id="win-rate-period" class="period" aria-live="polite"></div>
+      </div>
+      <div class="records report-panel">
+        <form id="win-rate-filter" class="filters">
+          <button type="submit" class="button primary">查询</button>
+        </form>
+        <div id="win-rate-status" class="table-status" role="status" hidden></div>
+      </div>
+      <div id="win-rate-content" hidden>
+        <section class="records report-panel" id="win-rate-all" aria-labelledby="win-rate-all-title">
+          <header class="report-header">
+            <h2 id="win-rate-all-title">全部策略</h2>
+          </header>
+          <p id="win-rate-note" class="report-message"></p>
+        </section>
+        <section class="records report-panel" id="win-rate-qualified" aria-labelledby="win-rate-qualified-title">
+          <header class="report-header">
+            <h2 id="win-rate-qualified-title">三版模型分均超过 60%</h2>
+          </header>
+          <p id="win-rate-model-note" class="report-message"></p>
+        </section>
+      </div>
+    </div>
     <p class="timezone">日期及时间均为北京时间（UTC+8）</p>
   </main>
+
+  <template id="win-rate-table">
+    <div class="report-table-wrap" tabindex="0" role="region">
+      <table class="win-rate-table">
+        <thead>
+          <tr>
+            <th scope="col">胜率区间</th>
+            <th scope="col" class="numeric">总单数</th>
+            <th scope="col" class="numeric">TP1</th>
+            <th scope="col" class="numeric">TP2</th>
+            <th scope="col" class="numeric">TP3</th>
+            <th scope="col" class="numeric">止损率</th>
+            <th scope="col" class="numeric">取消率</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </div>
+  </template>
 
   <template id="scope-fields">
     <div class="symbol-field">

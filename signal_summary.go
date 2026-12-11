@@ -26,9 +26,7 @@ type signalSummary struct {
 
 func querySignalSummary(ctx context.Context, tx *sql.Tx, where string, args []any) (*signalSummary, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT g.messages, IF(g.is_cancle = 1, 1, 0),
-		       IF(g.tp1 <> 0, 1, 0) + IF(g.tp2 <> 0, 1, 0) + IF(g.tp3 <> 0, 1, 0),
-		       `+outcomeFlags+`
+		SELECT g.messages, IF(g.is_cancle = 1, 1, 0), `+targetCountSQL+`, `+outcomeFlags+`
 		FROM gp_data g`+where, args...)
 	if err != nil {
 		return nil, err

@@ -186,11 +186,7 @@ func telegramMessageText(raw json.RawMessage) (string, error) {
 	return telegramText(raw)
 }
 
-func telegramPassCounts(raw json.RawMessage) (rule, model *passCount) {
-	text, err := telegramMessageText(raw)
-	if err != nil {
-		return nil, nil
-	}
+func passCountsFromText(text string) (rule, model *passCount) {
 	return parsePassCount(rulePass.FindStringSubmatch(text)), parsePassCount(modelPass.FindStringSubmatch(text))
 }
 

@@ -5,17 +5,20 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/signal_summary.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/telegram_test.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docs/cleanup-old-backtest-versions.sql" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/win_rate_stats.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/win_rate_stats_test.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/channel.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/channel.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/strategy.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/test_strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/main.go" beforeDir="false" afterPath="$PROJECT_DIR$/main.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/signal_summary.go" beforeDir="false" afterPath="$PROJECT_DIR$/signal_summary.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/telegram.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/telegram_test.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram_test.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -40,23 +43,23 @@
 }</component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.7083174332372693" />
-      <entry key="MS500" value="2.1940109733922375" />
-      <entry key="S2" value="2.6975653371457886" />
-      <entry key="S5" value="2.867392311137041" />
-      <entry key="S10" value="2.931580270367655" />
-      <entry key="S30" value="2.9767055337483046" />
-      <entry key="S60" value="2.988290640510165" />
-      <entry key="M2" value="2.994135092557622" />
-      <entry key="M5" value="3.028765047294875" />
-      <entry key="M10" value="3.5634847435440986" />
-      <entry key="M15" value="4.50512534150562" />
-      <entry key="M30" value="7.124539609263739" />
-      <entry key="H1" value="9.961174114290921" />
-      <entry key="H2" value="12.111143564502006" />
-      <entry key="H4" value="13.447409839841024" />
-      <entry key="D1" value="14.72461993941863" />
-      <entry key="W1" value="14.960230349968432" />
+      <entry key="MS100" value="1.0083302532778566" />
+      <entry key="MS500" value="1.7565832496892508" />
+      <entry key="S2" value="3.067171239837137" />
+      <entry key="S5" value="3.5777981579778517" />
+      <entry key="S10" value="3.779602454760447" />
+      <entry key="S30" value="3.924351058019516" />
+      <entry key="S60" value="3.9618949457373627" />
+      <entry key="M2" value="3.9808821020606175" />
+      <entry key="M5" value="4.023395400127278" />
+      <entry key="M10" value="4.560324520835273" />
+      <entry key="M15" value="5.502461412682032" />
+      <entry key="M30" value="8.12243288953103" />
+      <entry key="H1" value="10.959701250443647" />
+      <entry key="H2" value="13.110248151735622" />
+      <entry key="H4" value="14.446912727204802" />
+      <entry key="D1" value="15.724529216775485" />
+      <entry key="W1" value="15.960217182175514" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -78,23 +81,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="1.3910507939843755" />
-      <entry key="MS500" value="2.106863782522411" />
-      <entry key="S2" value="2.6690885537857647" />
-      <entry key="S5" value="2.855082497122606" />
-      <entry key="S10" value="2.9252509625703795" />
-      <entry key="S30" value="2.974554826605009" />
-      <entry key="S60" value="2.9872100275232767" />
-      <entry key="M2" value="2.9935934600158136" />
-      <entry key="M5" value="3.0285473557170737" />
-      <entry key="M10" value="3.5633690288794133" />
-      <entry key="M15" value="4.505038451010352" />
-      <entry key="M30" value="7.1244778763180125" />
-      <entry key="H1" value="9.961130224444458" />
-      <entry key="H2" value="12.111115823952357" />
-      <entry key="H4" value="13.44739400977173" />
-      <entry key="D1" value="14.724616971894903" />
-      <entry key="W1" value="14.960229917117996" />
+      <entry key="MS100" value="0.011659459961352148" />
+      <entry key="MS500" value="1.0713716227628054" />
+      <entry key="S2" value="2.811659176650986" />
+      <entry key="S5" value="3.465735930635395" />
+      <entry key="S10" value="3.7217596670969244" />
+      <entry key="S30" value="3.9046501175758266" />
+      <entry key="S60" value="3.951990836506571" />
+      <entry key="M2" value="3.9759165501442295" />
+      <entry key="M5" value="4.021405211126663" />
+      <entry key="M10" value="4.559322073870011" />
+      <entry key="M15" value="5.501783262865085" />
+      <entry key="M30" value="8.12207547577023" />
+      <entry key="H1" value="10.959509506620675" />
+      <entry key="H2" value="13.110146480270831" />
+      <entry key="H4" value="14.446859930554375" />
+      <entry key="D1" value="15.724520087980752" />
+      <entry key="W1" value="15.960215869138949" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -108,6 +111,7 @@
   </component>
   <component name="PropertiesComponent">{
   &quot;keyToString&quot;: {
+    &quot;Go 构建.go build tg-gp/cmd/gem-grant.executor&quot;: &quot;Run&quot;,
     &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.GoLinterPluginOnboardingV2&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.GoLinterPluginStorageMigration&quot;: &quot;true&quot;,
@@ -127,7 +131,7 @@
     &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;
   }
 }</component>
-  <component name="RunManager">
+  <component name="RunManager" selected="Go 构建.go build tg-gp/cmd/gem-grant">
     <configuration default="true" type="GoApplicationRunConfiguration" factoryName="Go Application">
       <module name="tg-gp" />
       <working_directory value="$PROJECT_DIR$" />
@@ -144,6 +148,15 @@
       <package value="tg-gp" />
       <directory value="$PROJECT_DIR$" />
       <auto_managed_config_id value="$PROJECT_DIR$" />
+      <method v="2" />
+    </configuration>
+    <configuration name="go build tg-gp/cmd/gem-grant" type="GoApplicationRunConfiguration" factoryName="Go Application" nameIsGenerated="true">
+      <module name="tg-gp" />
+      <working_directory value="$PROJECT_DIR$" />
+      <kind value="PACKAGE" />
+      <package value="tg-gp/cmd/gem-grant" />
+      <directory value="$PROJECT_DIR$" />
+      <auto_managed_config_id value="$PROJECT_DIR$/cmd/gem-grant" />
       <method v="2" />
     </configuration>
     <configuration default="true" type="GoTestRunConfiguration" factoryName="Go Test">

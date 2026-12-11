@@ -44,9 +44,35 @@ func TestTelegramPassCounts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rule, model := telegramPassCounts(json.RawMessage(tt.raw))
-			if !reflect.DeepEqual(rule, tt.rule) || !reflect.DeepEqual(model, tt.model) {
-				t.Fatalf("counts = (%+v, %+v), want (%+v, %+v)", rule, model, tt.rule, tt.model)
+			var row signalRow
+			row.setMessageFields(json.RawMessage(tt.raw), 0)
+			if !reflect.DeepEqual(row.RulePass, tt.rule) || !reflect.DeepEqual(row.ModelPass, tt.model) {
+				t.Fatalf("counts = (%+v, %+v), want (%+v, %+v)", row.RulePass, row.ModelPass, tt.rule, tt.model)
+			}
+		})
+	}
+}
+
+func TestSignalRowStrategyType(t *testing.T) {
+	tests := []struct {
+		name        string
+		raw         string
+		targetCount int
+		want        string
+	}{
+		{"explicit range with three targets", `{"text":"做空BTCUSDT\n震荡策略"}`, 3, `"range"`},
+		{"explicit trend in formatted message", `{"text":["做多BTCUSDT\n",{"text":"趋势策略"}]}`, 2, `"trend"`},
+		{"two targets without label", `{"text":"做空BTCUSDT"}`, 2, `"range"`},
+		{"three targets without label", `{"text":"做多BTCUSDT"}`, 3, `"trend"`},
+		{"one target without label", `{"text":"做多BTCUSDT"}`, 1, `null`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var row signalRow
+			row.setMessageFields(json.RawMessage(tt.raw), tt.targetCount)
+			value, err := json.Marshal(row.StrategyType)
+			if err != nil || string(value) != tt.want {
+				t.Fatalf("strategy type = %s, err = %v, want %s", value, err, tt.want)
 			}
 		})
 	}

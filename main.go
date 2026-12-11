@@ -89,6 +89,7 @@ func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/gp-data", app.listSignals)
 	mux.HandleFunc("GET /api/gp-data/symbol-stats", app.listSymbolStats)
+	mux.HandleFunc("GET /api/gp-data/win-rate-stats", app.listWinRateStats)
 	mux.HandleFunc("POST /api/gp-data/ai-score", app.updateAIScore)
 	mux.HandleFunc("GET /api/backtests", app.listBacktests)
 	mux.HandleFunc("POST /api/import", app.importExport)
