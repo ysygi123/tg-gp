@@ -1,9 +1,15 @@
--- 按 settings.implementation_version 的数值保留最高的三个版本，包含这三个版本的所有批次。
+-- 按 settings.implementation_version 的数值选出最高的三个版本，每个版本只保留最新批次。
+-- 批次按 created_at 降序排列，同一时间按 UUID 降序排列，与策略台的批次顺序一致。
 -- 版本号缺失或不是正整数的批次显示为 keep_unknown_version，供人工核对。
 -- 在选定目标数据库后，用 mysql 批处理模式运行此文件，遇到错误时停止执行。
--- 默认预览。核对候选批次并归档三张表的对应记录后，可用以下命令启用删除：
+-- 默认预览。cleanup_mode = preview 时，文件会列出候选批次，deleted_* 应为 0。
+-- 核对候选批次并归档三张表的对应记录后，在 SQL 编辑器里将下面的 SET 语句放到脚本开头，
+-- 并在同一个 MySQL 连接中执行整份脚本：
+-- SET @gp_cleanup_apply = 1;
+-- 也可在项目根目录通过终端执行：
 -- mysql --host=127.0.0.1 --port=33306 --user=root --password \
 --   --init-command='SET @gp_cleanup_apply = 1' gp < docs/cleanup-old-backtest-versions.sql
+-- 实际删除时输出 cleanup_mode = apply，末尾的 deleted_* 为三张表的实际删除行数。
 
 SET @gp_cleanup_apply = COALESCE(@gp_cleanup_apply, 0);
 
@@ -28,11 +34,14 @@ WITH version_text AS (
     FROM version_text
 ), ranked AS (
     SELECT id, created_at, implementation_version,
-           DENSE_RANK() OVER (ORDER BY implementation_version DESC) AS version_rank
+           DENSE_RANK() OVER (ORDER BY implementation_version DESC) AS version_rank,
+           ROW_NUMBER() OVER (
+               PARTITION BY implementation_version ORDER BY created_at DESC, id DESC
+           ) AS batch_rank
     FROM versions
 )
 SELECT id, created_at, implementation_version,
-       implementation_version IS NOT NULL AND version_rank > 3
+       implementation_version IS NOT NULL AND (version_rank > 3 OR batch_rank > 1)
 FROM ranked;
 
 SELECT IF(@gp_cleanup_apply = 1, 'apply', 'preview') AS cleanup_mode;
