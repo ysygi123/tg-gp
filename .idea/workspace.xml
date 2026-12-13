@@ -4,28 +4,60 @@
     <option name="autoReloadType" value="ALL" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/docs/cleanup-old-backtest-versions.sql" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/win_rate_stats.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/win_rate_stats_test.go" afterDir="false" />
+    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="vendor">
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/LICENSE" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/README.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/doc.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/edwards25519.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/extra.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64.s" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64_noasm.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64.s" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64_noasm.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_extra.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_generic.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalar.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalar_fiat.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalarmult.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/tables.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/.gitignore" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/AUTHORS" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/CHANGELOG.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/LICENSE" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/README.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/auth.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/buffer.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/collations.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/compress.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/conncheck.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/conncheck_dummy.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/connection.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/connector.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/const.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/driver.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/dsn.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/errors.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/fields.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/infile.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/nulltime.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/packets.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/result.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/rows.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/statement.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/transaction.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/utils.go" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/vendor/modules.txt" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/main.go" beforeDir="false" afterPath="$PROJECT_DIR$/main.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/signal_summary.go" beforeDir="false" afterPath="$PROJECT_DIR$/signal_summary.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/telegram.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/telegram_test.go" beforeDir="false" afterPath="$PROJECT_DIR$/telegram_test.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
-  <component name="GOROOT" url="file:///usr/local/go" />
+  <component name="GOROOT" url="file://$USER_HOME$/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.windows-amd64" />
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
@@ -43,23 +75,23 @@
 }</component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.0083302532778566" />
-      <entry key="MS500" value="1.7565832496892508" />
-      <entry key="S2" value="3.067171239837137" />
-      <entry key="S5" value="3.5777981579778517" />
-      <entry key="S10" value="3.779602454760447" />
-      <entry key="S30" value="3.924351058019516" />
-      <entry key="S60" value="3.9618949457373627" />
-      <entry key="M2" value="3.9808821020606175" />
-      <entry key="M5" value="4.023395400127278" />
-      <entry key="M10" value="4.560324520835273" />
-      <entry key="M15" value="5.502461412682032" />
-      <entry key="M30" value="8.12243288953103" />
-      <entry key="H1" value="10.959701250443647" />
-      <entry key="H2" value="13.110248151735622" />
-      <entry key="H4" value="14.446912727204802" />
-      <entry key="D1" value="15.724529216775485" />
-      <entry key="W1" value="15.960217182175514" />
+      <entry key="MS100" value="1.2060164866102787" />
+      <entry key="MS500" value="1.8930311319054967" />
+      <entry key="S2" value="2.6384105627602956" />
+      <entry key="S5" value="4.311882894345587" />
+      <entry key="S10" value="6.965908069351788" />
+      <entry key="S30" value="10.85836564216437" />
+      <entry key="S60" value="12.300124825970729" />
+      <entry key="M2" value="13.115058135478701" />
+      <entry key="M5" value="13.667286818920292" />
+      <entry key="M10" value="14.371984936842583" />
+      <entry key="M15" value="15.3661820025909" />
+      <entry key="M30" value="18.039633536522445" />
+      <entry key="H1" value="20.910396356008526" />
+      <entry key="H2" value="23.082602204725394" />
+      <entry key="H4" value="24.43215963392577" />
+      <entry key="D1" value="25.72192220481384" />
+      <entry key="W1" value="25.95984084733818" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -81,23 +113,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.011659459961352148" />
-      <entry key="MS500" value="1.0713716227628054" />
-      <entry key="S2" value="2.811659176650986" />
-      <entry key="S5" value="3.465735930635395" />
-      <entry key="S10" value="3.7217596670969244" />
-      <entry key="S30" value="3.9046501175758266" />
-      <entry key="S60" value="3.951990836506571" />
-      <entry key="M2" value="3.9759165501442295" />
-      <entry key="M5" value="4.021405211126663" />
-      <entry key="M10" value="4.559322073870011" />
-      <entry key="M15" value="5.501783262865085" />
-      <entry key="M30" value="8.12207547577023" />
-      <entry key="H1" value="10.959509506620675" />
-      <entry key="H2" value="13.110146480270831" />
-      <entry key="H4" value="14.446859930554375" />
-      <entry key="D1" value="15.724520087980752" />
-      <entry key="W1" value="15.960215869138949" />
+      <entry key="MS100" value="0.863159693346838" />
+      <entry key="MS500" value="1.7919353038263515" />
+      <entry key="S2" value="2.5997185861842524" />
+      <entry key="S5" value="4.276770888961328" />
+      <entry key="S10" value="6.931379634724713" />
+      <entry key="S30" value="10.838321191928841" />
+      <entry key="S60" value="12.288503218983651" />
+      <entry key="M2" value="13.108793708981727" />
+      <entry key="M5" value="13.664663867228107" />
+      <entry key="M10" value="14.370646675274564" />
+      <entry key="M15" value="15.365275664705914" />
+      <entry key="M30" value="18.039159880682355" />
+      <entry key="H1" value="20.910145937248313" />
+      <entry key="H2" value="23.08247104701385" />
+      <entry key="H4" value="24.43209205426145" />
+      <entry key="D1" value="25.7219106063004" />
+      <entry key="W1" value="25.959839181335095" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -109,29 +141,29 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent">{
-  &quot;keyToString&quot;: {
-    &quot;Go 构建.go build tg-gp/cmd/gem-grant.executor&quot;: &quot;Run&quot;,
-    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.GoLinterPluginOnboardingV2&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.GoLinterPluginStorageMigration&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.GoOptimizationToolWindowEnableInLayout.v333333&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.go.analysis.ui.options.defaults&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.go.application.removed.from.services&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.go.formatter.settings.were.checked&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.go.modules.go.list.on.any.changes.was.set&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
-    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
-    &quot;go.sdk.automatically.set&quot;: &quot;true&quot;,
-    &quot;last_opened_file_path&quot;: &quot;/Users/huiqi09/work/tg-gp&quot;,
-    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
-    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
-    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "Go 构建.go build tg-gp/cmd/gem-grant.executor": "Run",
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.GoLinterPluginOnboardingV2": "true",
+    "RunOnceActivity.GoLinterPluginStorageMigration": "true",
+    "RunOnceActivity.GoOptimizationToolWindowEnableInLayout.v333333": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.go.analysis.ui.options.defaults": "true",
+    "RunOnceActivity.go.application.removed.from.services": "true",
+    "RunOnceActivity.go.formatter.settings.were.checked": "true",
+    "RunOnceActivity.go.modules.go.list.on.any.changes.was.set": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "git-widget-placeholder": "main",
+    "go.sdk.automatically.set": "true",
+    "last_opened_file_path": "D:/trad-py/tg-gp",
+    "node.js.detected.package.eslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "nodejs_package_manager_path": "npm"
   }
-}</component>
-  <component name="RunManager" selected="Go 构建.go build tg-gp/cmd/gem-grant">
+}]]></component>
+  <component name="RunManager" selected="Go Build.go build tg-gp/">
     <configuration default="true" type="GoApplicationRunConfiguration" factoryName="Go Application">
       <module name="tg-gp" />
       <working_directory value="$PROJECT_DIR$" />
@@ -173,8 +205,8 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-gosdk-63c95d513abe-4afed295b7f6-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.8311.214" />
-        <option value="bundled-js-predefined-d6986cc7102b-9f26556bf277-JavaScript-GO-263.8311.214" />
+        <option value="bundled-gosdk-63c95d513abe-57f1b89dcace-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.7307.211" />
+        <option value="bundled-js-predefined-d6986cc7102b-56aff7b04f6f-JavaScript-GO-263.7307.211" />
       </set>
     </attachedChunks>
   </component>
@@ -193,6 +225,7 @@
   </component>
   <component name="VcsManagerConfiguration">
     <MESSAGE value="1" />
-    <option name="LAST_COMMIT_MESSAGE" value="1" />
+    <MESSAGE value="vendor" />
+    <option name="LAST_COMMIT_MESSAGE" value="vendor" />
   </component>
 </project>
