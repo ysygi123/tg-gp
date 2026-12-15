@@ -4,60 +4,32 @@
     <option name="autoReloadType" value="ALL" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="vendor">
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/LICENSE" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/README.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/doc.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/edwards25519.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/extra.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64.s" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_amd64_noasm.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64.s" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_arm64_noasm.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_extra.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/field/fe_generic.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalar.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalar_fiat.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/scalarmult.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/filippo.io/edwards25519/tables.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/.gitignore" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/AUTHORS" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/CHANGELOG.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/LICENSE" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/README.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/auth.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/buffer.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/collations.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/compress.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/conncheck.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/conncheck_dummy.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/connection.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/connector.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/const.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/driver.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/dsn.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/errors.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/fields.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/infile.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/nulltime.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/packets.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/result.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/rows.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/statement.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/transaction.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/github.com/go-sql-driver/mysql/utils.go" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/vendor/modules.txt" afterDir="false" />
+    <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
+      <change afterPath="$PROJECT_DIR$/docs/score-review-2026-12-14.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docs/score_review.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/training/grouped.py" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/training_test.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/backtest_view.go" beforeDir="false" afterPath="$PROJECT_DIR$/backtest_view.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/project-guide.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/project-guide.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training.go" beforeDir="false" afterPath="$PROJECT_DIR$/training.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/test_evaluation.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_evaluation.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/win_rate_stats_test.go" beforeDir="false" afterPath="$PROJECT_DIR$/win_rate_stats_test.go" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
-  <component name="GOROOT" url="file://$USER_HOME$/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.windows-amd64" />
+  <component name="GOROOT" url="file:///usr/local/go" />
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
@@ -157,13 +129,13 @@
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "git-widget-placeholder": "main",
     "go.sdk.automatically.set": "true",
-    "last_opened_file_path": "D:/trad-py/tg-gp",
+    "last_opened_file_path": "/Users/huiqi09",
     "node.js.detected.package.eslint": "true",
     "node.js.selected.package.eslint": "(autodetect)",
     "nodejs_package_manager_path": "npm"
   }
 }]]></component>
-  <component name="RunManager" selected="Go Build.go build tg-gp/">
+  <component name="RunManager" selected="Go 构建.go build tg-gp/">
     <configuration default="true" type="GoApplicationRunConfiguration" factoryName="Go Application">
       <module name="tg-gp" />
       <working_directory value="$PROJECT_DIR$" />
@@ -205,8 +177,8 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-gosdk-63c95d513abe-57f1b89dcace-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.7307.211" />
-        <option value="bundled-js-predefined-d6986cc7102b-56aff7b04f6f-JavaScript-GO-263.7307.211" />
+        <option value="bundled-gosdk-63c95d513abe-4afed295b7f6-org.jetbrains.plugins.go.sharedIndexes.bundled-GO-263.8311.214" />
+        <option value="bundled-js-predefined-d6986cc7102b-9f26556bf277-JavaScript-GO-263.8311.214" />
       </set>
     </attachedChunks>
   </component>
@@ -224,8 +196,8 @@
     <option name="version" value="3" />
   </component>
   <component name="VcsManagerConfiguration">
-    <MESSAGE value="1" />
     <MESSAGE value="vendor" />
-    <option name="LAST_COMMIT_MESSAGE" value="vendor" />
+    <MESSAGE value="1" />
+    <option name="LAST_COMMIT_MESSAGE" value="1" />
   </component>
 </project>

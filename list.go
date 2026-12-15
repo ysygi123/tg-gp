@@ -388,6 +388,7 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 			'channel_format', JSON_EXTRACT(b.detail, '$.channel_format'),
 			'scores', JSON_EXTRACT(b.detail, '$.scores'),
 			'reference_scores', JSON_EXTRACT(b.detail, '$.reference_scores'),
+			'grouped_stats', JSON_EXTRACT(b.detail, '$.grouped_stats'),
 			'split', JSON_EXTRACT(b.detail, '$.split'),
 			'original_signal_ms', JSON_EXTRACT(b.detail, '$.original_signal_ms'),
 			'available_ms', b.signal_ms,

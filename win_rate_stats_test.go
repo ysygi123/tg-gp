@@ -22,6 +22,8 @@ func TestWinRateModelScores(t *testing.T) {
 		{"test score takes precedence", `{"klines":0.59}`, `{"klines":0.9,"positioning":0.7,"channel":0.7}`, true, false},
 		{"exactly sixty percent", `null`, `{"klines":0.6,"positioning":0.7,"channel":0.7}`, true, false},
 		{"one score missing", `{"klines":0.7,"positioning":0.7}`, `null`, false, false},
+		{"grouped does not replace channel", `{"klines":0.7,"positioning":0.7}`, `{"grouped":0.9}`, false, false},
+		{"grouped below threshold", `{"klines":0.7,"positioning":0.7,"channel":0.7,"grouped":0.3}`, `null`, true, true},
 		{"no scores", ``, ``, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

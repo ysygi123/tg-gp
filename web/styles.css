@@ -71,6 +71,9 @@ h1 { font-size: clamp(27px, 4vw, 38px); line-height: 1.18; font-weight: 780; let
 .report-table-wrap { overflow-x: auto; }
 .report-table-wrap table { min-width: 520px; }
 .report-table-wrap tbody th { position: static; background: transparent; color: var(--ink); font-size: 13px; }
+#backtest-rows tr { height: auto; }
+#backtest-rows tr > * { padding-block: 7px; }
+#backtest-rows tr:first-child { background: #faf9ff; font-weight: 650; }
 .signal-summary-table tbody + tbody tr:first-child > * { border-top-color: var(--line); }
 .signal-summary-table tbody:first-of-type { background: #faf9ff; font-weight: 650; }
 .signal-summary-table td, .signal-summary-table tbody th { padding-block: 7px; }

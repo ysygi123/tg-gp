@@ -13,7 +13,8 @@ const runTime = new Intl.DateTimeFormat("zh-CN", {
 const signalTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hour12: false,
 });
-const modelNames = { klines: "K 线版", positioning: "K 线＋大户版", channel: "群单特征版" };
+const modelNames = { klines: "K 线版", positioning: "K 线＋大户版", channel: "群单特征版", grouped: "分组版" };
+const winRateModels = ["klines", "positioning", "channel"];
 const replayStates = {
   settled: "已结算", no_fill: "未成交", repeat_within_hour: "60 分钟内重复信号",
   ambiguous_bar: "触价顺序不明", invalid_market: "无可用合约",
@@ -150,8 +151,13 @@ async function loadBacktests() {
       return;
     }
     byId("backtest-run").replaceChildren(...backtests.map((run) => {
-      const type = run.settings?.replay ? "补回放" : "训练";
-      const option = node("option", runTime.format(run.created_at * 1000) + " · " + type + " · " + run.id.slice(0, 8));
+      const replay = run.settings?.replay;
+      const version = run.settings?.implementation_version;
+      const variants = replay?.variants ?? Object.keys(modelNames).filter((key) => run.report.variants?.[key]);
+      const option = node("option", [
+        runTime.format(run.created_at * 1000), replay ? "补回放" : "训练", run.id.slice(0, 8),
+        version ? "v" + version : "", variants.map((key) => modelNames[key]).filter(Boolean).join("、"),
+      ].filter(Boolean).join(" · "));
       option.value = run.id;
       return option;
     }));
@@ -173,10 +179,11 @@ function selectBacktest(run) {
   for (const [key, name] of modelEntries) {
     const variant = report.variants[key];
     const metrics = variant[paired ? "matched_test" : "test"];
-    if (!samples) {
+    if (!rows.length) {
       samples = metrics.samples;
       rows.push(backtestMetricRow("全部跟单", metrics.all_follow));
     }
+    if (metrics.above_60) rows.push(backtestMetricRow(name + " · 超过 60%", metrics.above_60));
     const filter = variant.high_only_cutoffs && !Object.keys(variant.high_only_cutoffs).length
       ? " · 校准未通过" : " · 只做高分单";
     rows.push(
@@ -184,11 +191,17 @@ function selectBacktest(run) {
       backtestMetricRow(name + " · 按分数调仓", metrics.score_sizing),
     );
   }
-  const channel = report.variants?.channel;
+  const strategyModels = modelEntries.filter(([key]) => key === "channel" || key === "grouped");
   for (const [key, name] of Object.entries(strategyNames)) {
-    const stats = channel?.by_strategy?.[key];
-    if (stats) rows.push(backtestMetricRow(name + " · 全部跟单", stats.all_follow),
-      backtestMetricRow(name + " · " + strategyFilterLabel(channel, key), stats.high_scores_only));
+    let baselineShown = false;
+    for (const [model, label] of strategyModels.length ? strategyModels : modelEntries) {
+      const variant = report.variants[model];
+      const stats = variant.by_strategy?.[key];
+      if (!stats) continue;
+      if (!baselineShown) rows.push(backtestMetricRow(name + " · 全部跟单", stats.all_follow));
+      baselineShown = true;
+      rows.push(backtestMetricRow(name + " · " + label + " · " + strategyFilterLabel(variant, key), stats.high_scores_only));
+    }
   }
   byId("backtest-rows").replaceChildren(...rows);
   const testStart = (report.test_start || "").slice(0, 10);
@@ -203,11 +216,14 @@ function selectBacktest(run) {
   ].filter(Boolean).join(" · ");
   byId("backtest-coverage").textContent = [
     "胜率按已结算单的扣成本后净收益为正计算",
+    modelEntries.some(([key]) => report.variants[key].test.above_60)
+      ? "“超过 60%”使用固定门槛，“只做高分单”使用各策略的校准门槛" : "",
     modelEntries.map(([key, name]) => {
       const reference = report.reference_score_counts?.[key];
       return name + "测试评分 " + number.format(report.variants[key].test.samples) + " 笔"
         + (reference ? "、参考分 " + number.format(reference) + " 笔" : "")
-        + (replay ? "（本次新增 " + number.format(report.replay?.reference_score_counts?.[key] ?? 0) + " 笔）" : "");
+        + (replay?.variants && !replay.variants.includes(key) ? "（本次未选）"
+          : replay ? "（本次新增 " + number.format(report.replay?.reference_score_counts?.[key] ?? 0) + " 笔）" : "");
     }).join(" / "),
     settings.entry_minutes ? "入场有效期 " + settings.entry_minutes + " 分钟，"
       + (settings.hold_minutes ? "持仓上限 " + settings.hold_minutes + " 分钟" : "持仓按止盈或止损结束") : "",
@@ -221,7 +237,7 @@ function selectBacktest(run) {
 
 function strategyFilterLabel(variant, kind) {
   const cutoffs = variant.high_only_cutoffs;
-  if (!cutoffs || Number.isFinite(cutoffs[kind])) return "只做群单特征高分单";
+  if (!cutoffs || Number.isFinite(cutoffs[kind])) return "只做高分单";
   const validation = variant.high_only_validation?.[kind];
   if (!validation) return "未启用高分筛选";
   if (!validation.enough_samples_cutoffs) return "校准样本或覆盖率不足";
@@ -351,10 +367,15 @@ function renderWinRateStats(data) {
     + " 各档止盈率按设置该档的未取消策略计算，止损率按未取消策略计算，取消率按全部策略计算。";
   const run = backtests.find((item) => item.id === data.backtest_run_id);
   const batch = run ? runTime.format(run.created_at * 1000) + " · " + run.id.slice(0, 8) : data.backtest_run_id?.slice(0, 8);
-  const eligible = "采用 K 线版、K 线＋大户版和群单特征版的逐单分数，优先取测试分，其余取参考分。";
+  const missing = run?.report?.variants ? winRateModels.filter((key) => !run.report.variants[key]) : [];
+  const eligible = "采用 K 线版、K 线＋大户版和群单特征版，优先取测试分，其余取参考分。分组版不参与筛选。";
+  const hint = missing.length
+    ? " 本批次缺少" + missing.map((key) => modelNames[key]).join("、") + "，请在列表看板选择包含这三版的批次。"
+    : data.missing_scores ? " 缺少三版完整分数 " + number.format(data.missing_scores) + " 笔。" : "";
   byId("win-rate-model-note").textContent = batch
-    ? "回测批次 " + batch + "。" + eligible + (data.missing_scores ? " 缺少三版完整分数 " + number.format(data.missing_scores) + " 笔。" : "")
+    ? "回测批次 " + batch + "。" + eligible + hint
     : "暂无回测批次可提供模型分。";
+  byId("win-rate-qualified").querySelector(".report-table-wrap").hidden = missing.length > 0;
 
   for (const kind of ["all", "qualified"]) {
     const section = byId("win-rate-" + kind);
@@ -745,6 +766,16 @@ function showDetails(item) {
           : cutoffs ? " · 该策略未启用筛选" : "";
         entries.push([name + "测试净赚概率", percent(test) + filter]);
       } else if (Number.isFinite(reference)) entries.push([name + "成交后净赚概率（参考）", percent(reference)]);
+    }
+    const group = result.grouped_stats;
+    if (group) {
+      const bin = group.stop_distance_bin;
+      const distance = bin >= 6 ? "至少 6%" : bin + "% 至不足 " + (bin + 1) + "%";
+      entries.push(["分组依据", [strategyNames[group.strategy_type] || "未知类型", group.side === 1 ? "做多" : "做空",
+        "止损距离 " + distance].join(" · ")]);
+      entries.push(["同组估分样本", group.count
+        ? number.format(group.count) + " 笔中 " + number.format(group.wins) + " 笔净赚，估分向 50% 平滑"
+        : "暂无同组样本，按 50% 估计"]);
     }
     if (result.original_signal_ms) entries.push(["原发单时间", formatTime(result.original_signal_ms)]);
     if (result.available_ms > result.original_signal_ms) {

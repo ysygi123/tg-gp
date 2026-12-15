@@ -16,21 +16,23 @@ type backtestView struct {
 }
 
 type backtestSettings struct {
-	StartDate    string                  `json:"start_date"`
-	EndDate      string                  `json:"end_date"`
-	EntryMinutes int                     `json:"entry_minutes"`
-	HoldMinutes  *int                    `json:"hold_minutes"`
-	FeeBPS       float64                 `json:"fee_bps"`
-	SlippageBPS  float64                 `json:"slippage_bps"`
-	HighNotional float64                 `json:"high_notional_u"`
-	LowNotional  float64                 `json:"low_notional_u"`
-	Replay       *backtestReplaySettings `json:"replay,omitempty"`
+	ImplementationVersion int                     `json:"implementation_version,omitempty"`
+	StartDate             string                  `json:"start_date"`
+	EndDate               string                  `json:"end_date"`
+	EntryMinutes          int                     `json:"entry_minutes"`
+	HoldMinutes           *int                    `json:"hold_minutes"`
+	FeeBPS                float64                 `json:"fee_bps"`
+	SlippageBPS           float64                 `json:"slippage_bps"`
+	HighNotional          float64                 `json:"high_notional_u"`
+	LowNotional           float64                 `json:"low_notional_u"`
+	Replay                *backtestReplaySettings `json:"replay,omitempty"`
 }
 
 type backtestReplaySettings struct {
-	BaseRunID string `json:"base_run_id"`
-	StartDate string `json:"start_date"`
-	EndDate   string `json:"end_date"`
+	BaseRunID string   `json:"base_run_id"`
+	StartDate string   `json:"start_date"`
+	EndDate   string   `json:"end_date"`
+	Variants  []string `json:"variants,omitempty"`
 }
 
 type backtestReport struct {
@@ -69,10 +71,11 @@ type backtestStrategyMetrics struct {
 }
 
 type backtestMetrics struct {
-	Samples        int                `json:"samples"`
-	AllFollow      backtestTradeStats `json:"all_follow"`
-	ScoreSizing    backtestTradeStats `json:"score_sizing"`
-	HighScoresOnly backtestTradeStats `json:"high_scores_only"`
+	Samples        int                 `json:"samples"`
+	AllFollow      backtestTradeStats  `json:"all_follow"`
+	ScoreSizing    backtestTradeStats  `json:"score_sizing"`
+	HighScoresOnly backtestTradeStats  `json:"high_scores_only"`
+	Above60        *backtestTradeStats `json:"above_60,omitempty"`
 }
 
 type backtestTradeStats struct {

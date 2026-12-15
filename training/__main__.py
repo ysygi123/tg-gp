@@ -14,8 +14,9 @@ from datetime import date, datetime, time as wall_time, timedelta
 import joblib
 import sklearn
 
+from .grouped import group_estimate
 from .market import ApiError, Client, Market
-from .model import passes_high_score, predict, score_references, train_models
+from .model import VARIANTS, passes_high_score, predict, requested_variants, score_references, train_models
 from .strategy import (LEGACY_BTC_FEATURES, RATIO_FEATURES, SYMBOL, ReplayRules, SHANGHAI, Signal, features,
                        legacy_btc_features, positioning_features, replay, signal_sequence)
 
@@ -32,7 +33,7 @@ def read_signals(client, start, end):
 
 
 def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_positioning, target_ids=None,
-                   use_legacy_btc=False):
+                   use_legacy_btc=False, grouped_only=False):
     market = Market(client, symbol, as_of_ms, use_kline_archive=True)
     bitcoin = None
     if use_legacy_btc:
@@ -56,7 +57,7 @@ def analyze_symbol(client, symbol, signals, start_ms, as_of_ms, rules, use_posit
                   "channel_model_pass": signal.channel["reported_model"],
                   "channel_rule_pass": signal.channel["reported_rule"]}
         row = {"signal_id": signal.id, "symbol": symbol, "signal_ms": signal.available_ms, "detail": detail}
-        vector = features(signal, market)
+        vector = None if grouped_only else features(signal, market)
         if vector:
             if use_positioning:
                 vector.update(positioning_features(market, signal.available_ms) or {})
@@ -94,12 +95,12 @@ def group_signals(source, output_ids, *, include_compact=True):
 
 
 def analyze_symbols(client, grouped, start_ms, as_of_ms, rules, workers, use_positioning, target_ids=None,
-                    use_legacy_btc=False):
+                    use_legacy_btc=False, grouped_only=False):
     rows = []
     market_failures = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
         work = {executor.submit(analyze_symbol, client, symbol, group, start_ms, as_of_ms,
-                                rules, use_positioning, target_ids, use_legacy_btc): symbol
+                                rules, use_positioning, target_ids, use_legacy_btc, grouped_only): symbol
                 for symbol, group in grouped.items()}
         for count, task in enumerate(as_completed(work), 1):
             try:
@@ -116,32 +117,43 @@ def analyze_symbols(client, grouped, start_ms, as_of_ms, rules, workers, use_pos
 
 
 def train(client, args):
-    if args.start > args.end:
-        raise ValueError("结束日期必须等于或晚于开始日期")
-    start_ms = int(datetime.combine(args.start, wall_time.min, SHANGHAI).timestamp() * 1000)
-    source = read_signals(client, args.start - timedelta(days=1), args.end)
-    target_ids = {row["id"] for row in source if row["date"] >= args.start.isoformat()}
+    if args.all_dates:
+        source = read_signal_page(client, {"all_dates": 1})["items"]
+        if not source:
+            raise ValueError("数据库中没有群单")
+        dates = [date.fromisoformat(row["date"]) for row in source]
+        start, end = min(dates), max(dates)
+    else:
+        start, end = args.start, args.end
+        if not start or not end or start > end:
+            raise ValueError("请指定有效的 --start 和 --end，或使用 --all-dates")
+        source = read_signals(client, start - timedelta(days=1), end)
+    start_ms = int(datetime.combine(start, wall_time.min, SHANGHAI).timestamp() * 1000)
+    target_ids = {row["id"] for row in source if row["date"] >= start.isoformat()}
     grouped, rows = group_signals(source, target_ids)
     if not grouped:
         raise RuntimeError("日期范围内没有有效群单")
     print(f"开始回放 {len(target_ids)} 笔、{len(grouped)} 个标的", file=sys.stderr, flush=True)
     as_of_ms = time.time_ns() // 1_000_000
     rules = ReplayRules(args.entry_minutes, args.hold_minutes, args.fee_bps, args.slippage_bps)
+    selected = requested_variants(args.variant)
+    use_positioning = args.positioning and ("positioning" in selected or "channel" in selected)
     replayed, market_failures = analyze_symbols(client, grouped, start_ms, as_of_ms, rules,
-                                                args.workers, args.positioning)
+                                                args.workers, use_positioning, grouped_only=args.variant == "grouped")
     rows.extend(replayed)
     rows.sort(key=lambda row: (row["signal_ms"], row["signal_id"]))
     settings = {
-        **asdict(rules), "market": "binance_usdm_contract_price", "start_date": args.start.isoformat(),
-        "end_date": args.end.isoformat(), "as_of_ms": as_of_ms, "positioning": args.positioning,
+        **asdict(rules), "market": "binance_usdm_contract_price", "start_date": start.isoformat(),
+        "end_date": end.isoformat(), "as_of_ms": as_of_ms, "positioning": use_positioning,
         "target_coverage": args.target_coverage, "size_threshold": args.size_threshold,
         "high_notional_u": args.high_notional, "low_notional_u": args.low_notional,
-        "sklearn_version": sklearn.__version__, "implementation_version": 12,
+        "sklearn_version": sklearn.__version__, "implementation_version": 13, "variant": args.variant,
         "kline_scope": "signal_symbol",
-        "channel_features": True, "take_profit_plan": "channel_tp1_breakeven",
+        "channel_features": "channel" in selected, "take_profit_plan": "channel_tp1_breakeven",
         "same_symbol_cooldown_minutes": 60, "historical_klines": "binance_archive_with_go_api_fallback",
     }
     models, report = train_models(rows, settings)
+    settings["variants"] = list(models)
     report.update({
         "signal_count": len(rows), "market_count": len(grouped),
         "replay_status_counts": dict(Counter(row["status"] for row in rows)),
@@ -149,7 +161,7 @@ def train(client, args):
         "repeat_direction_conflicts": sum(row["detail"].get("direction_conflict", False) for row in rows),
         "strategy_type_counts": dict(Counter(row["detail"].get("strategy_type") or "unknown" for row in rows)),
         "channel_format_counts": dict(Counter(row["detail"].get("channel_format") or "unknown" for row in rows)),
-        "settled_without_features": sum(row["status"] == "settled" and not row["detail"]["features"] for row in rows),
+        "settled_without_features": sum(row["status"] == "settled" and "split" not in row["detail"] for row in rows),
         "reported_cancellations": sum(signal.reported["is_cancle"] == 1
                                       for group in grouped.values() for signal in group),
         "edited_signals": sum(signal.available_ms > signal.original_ms for group in grouped.values() for signal in group),
@@ -157,7 +169,7 @@ def train(client, args):
     if args.dry_run:
         return {"dry_run": True, "settings": settings, "report": report}
     saved = save_run(client, {"settings": settings, "report": report, "models": models, "signals": rows})
-    return {**saved, "report": report}
+    return {**saved, "variants": list(models), "report": report}
 
 
 def save_run(client, payload):
@@ -168,18 +180,20 @@ def save_run(client, payload):
             "stop_loss_updated": saved.get("stop_loss_updated", 0)}
 
 
-def load_replay_models(client, run_id):
+def load_replay_models(client, run_id, choice="all"):
     models = {}
-    for variant in ("klines", "positioning", "channel"):
+    for variant in requested_variants(choice):
         try:
             artifact = client.get_blob(f"/api/ml/runs/{run_id}/models/{variant}")
         except ApiError as error:
             if error.status != 404:
                 raise
+            if choice in VARIANTS:
+                raise RuntimeError(f"来源批次缺少 {choice} 模型，请选其他批次或先运行 train --variant {choice}") from error
         else:
             models[variant] = joblib.load(io.BytesIO(artifact))
     if not models:
-        raise RuntimeError("所选批次没有可用模型")
+        raise RuntimeError(f"所选批次没有可用的 {choice} 模型")
     return models
 
 
@@ -200,13 +214,15 @@ def replay_unbacktested(client, args):
     missing = page["items"]
     output = {"backtest_run_id": page.get("backtest_run_id"), "signal_count": len(missing),
               "replay_status_counts": {}, "market_request_failures": [], "signals": []}
+    if args.dry_run:
+        output["dry_run"] = True
     if not missing:
         return output
     base_id = output["backtest_run_id"]
     if not base_id:
         raise RuntimeError("请先用 train 保存一个含模型的回测批次")
     base = client.json(f"/api/ml/runs/{base_id}")
-    models = load_replay_models(client, base_id)
+    models = load_replay_models(client, base_id, args.variant)
     model_features = {name for bundle in models.values() for name in bundle["features"]}
 
     symbols = {row["gp_name"].strip().upper().removesuffix(".P") for row in missing}
@@ -228,7 +244,8 @@ def replay_unbacktested(client, args):
     as_of_ms = time.time_ns() // 1_000_000
     replayed, failures = analyze_symbols(client, grouped, 0, as_of_ms, rules, args.workers,
                                          bool(model_features.intersection(RATIO_FEATURES)), target_ids,
-                                         bool(model_features.intersection(LEGACY_BTC_FEATURES)))
+                                         bool(model_features.intersection(LEGACY_BTC_FEATURES)),
+                                         grouped_only=set(models) == {"grouped"})
     rows.extend(replayed)
     if {row["signal_id"] for row in rows} != target_ids:
         raise RuntimeError("部分未回测策略在读取上下文时已变更，请重新查询")
@@ -245,11 +262,14 @@ def replay_unbacktested(client, args):
                                             + Counter(score_counts))
     report["replay"] = {key: output[key] for key in ("signal_count", "replay_status_counts", "market_request_failures")}
     report["replay"]["reference_score_counts"] = score_counts
-    settings = {**settings, "replay": {"base_run_id": base_id, "start_date": first.isoformat(),
+    settings = {**settings, "replay": {"base_run_id": base_id, "variants": list(models), "start_date": first.isoformat(),
                                        "end_date": last.isoformat(), "as_of_ms": as_of_ms, **rule_values}}
+    output.update(reference_score_counts=score_counts, variants=list(models))
+    if args.dry_run:
+        return output
     saved = save_run(client, {"settings": settings, "report": report, "signals": rows,
                               "base_run_id": base_id, "require_latest": args.run_id is None})
-    output.update(saved, reference_score_counts=score_counts)
+    output.update(saved)
     return output
 
 
@@ -274,10 +294,23 @@ def score(client, args):
     now = time.time_ns() // 1_000_000
     if signal.available_ms > now:
         raise RuntimeError("群单的可用时间晚于当前时间")
-    artifact = client.get_blob(f"/api/ml/runs/{run_id}/models/{args.variant}")
-    bundle = joblib.load(io.BytesIO(artifact))
+    bundle = load_replay_models(client, run_id, args.variant)[args.variant]
     if not bundle.get("include_compact", False):
         signal = Signal.from_api(source, include_compact=False)
+    kind = signal.strategy_type or "unknown"
+    extra = {}
+    if args.variant == "grouped":
+        probability, extra["grouped_stats"] = group_estimate(bundle, {
+            "limit": signal.entry, "stop": signal.stop, "side": signal.side, "strategy_type": kind})
+    else:
+        probability = score_market_model(client, signal, bundle, now, kind)
+    cutoff = bundle["high_only_cutoffs"].get(kind) if "high_only_cutoffs" in bundle else bundle["high_only_cutoff"]
+    return {"run_id": run_id, "signal_id": signal.id, "symbol": signal.symbol, "variant": args.variant,
+            "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": cutoff,
+            "passes_high_only": passes_high_score(probability, cutoff), **extra}
+
+
+def score_market_model(client, signal, bundle, now, kind):
     model_features = set(bundle["features"])
     market = Market(client, signal.symbol, now)
     vector = features(signal, market)
@@ -294,15 +327,13 @@ def score(client, args):
             raise RuntimeError("缺少信号发出前的大户指标，可指定 --variant klines")
         vector.update(extra)
     vector.update(signal.channel["features"])
-    kind = signal.strategy_type or "unknown"
-    probability = float(predict(bundle, [[vector[name] for name in bundle["features"]]], [kind])[0])
-    cutoff = bundle["high_only_cutoffs"].get(kind) if "high_only_cutoffs" in bundle else bundle["high_only_cutoff"]
-    return {"run_id": run_id, "signal_id": signal.id, "symbol": signal.symbol, "variant": args.variant,
-            "signal_ms": signal.available_ms, "score": probability, "high_only_cutoff": cutoff,
-            "passes_high_only": passes_high_score(probability, cutoff)}
+    return float(predict(bundle, [[vector[name] for name in bundle["features"]]], [kind])[0])
 
 
 def replay_options(command, workers):
+    command.add_argument("--variant", choices=("all", "legacy", *VARIANTS), default="all",
+                         help="all 使用全部可用模型，legacy 使用原三版，也可指定单个模型")
+    command.add_argument("--dry-run", action="store_true", help="不保存批次或回写止损，行情仍可缓存")
     command.add_argument("--workers", type=int, default=workers, help="同时处理的标的数，默认 %(default)s")
     command.add_argument("--entry-minutes", type=int, default=60)
     command.add_argument("--hold-minutes", type=int, help="可选的模拟持仓上限，省略时持有到策略出场或行情截止")
@@ -325,9 +356,10 @@ def parser():
                           help="币安行情请求和重试共用的每秒请求数上限，默认 2")
     modes = commands.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("train", help="按时间训练、回测并写入 MySQL")
-    run.add_argument("--start", type=date.fromisoformat, required=True)
-    run.add_argument("--end", type=date.fromisoformat, required=True)
-    run.add_argument("--dry-run", action="store_true", help="仅输出评估，不保存批次或回写止损，行情仍可缓存")
+    scope = run.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--all-dates", action="store_true", help="全库重跑，覆盖所有发单日期")
+    scope.add_argument("--start", type=date.fromisoformat)
+    run.add_argument("--end", type=date.fromisoformat)
     replay_options(run, workers=4)
     run.add_argument("--target-coverage", type=float, default=0.5, help="校准期高分筛选覆盖率上限，默认 0.5")
     run.add_argument("--size-threshold", type=float, default=0.5)
@@ -345,7 +377,7 @@ def parser():
     single.add_argument("--date", type=date.fromisoformat, default=datetime.now(SHANGHAI).date())
     single.add_argument("--signal-id", type=int, required=True)
     single.add_argument("--run-id", type=uuid.UUID, required=True)
-    single.add_argument("--variant", choices=("klines", "positioning", "channel"), default="klines")
+    single.add_argument("--variant", choices=VARIANTS, default="klines")
     return commands
 
 
@@ -368,6 +400,10 @@ def main():
         if args.start is not None and args.start > args.end:
             input_parser.error("结束日期必须等于或晚于开始日期")
     if args.mode == "train":
+        if (args.start is None) != (args.end is None):
+            input_parser.error("请同时指定 --start 和 --end，或单独使用 --all-dates")
+        if args.variant == "positioning" and not args.positioning:
+            input_parser.error("--variant positioning 与 --no-positioning 不能同时使用")
         if (not math.isfinite(args.high_notional) or not math.isfinite(args.low_notional)
                 or not 0 <= args.low_notional <= args.high_notional or args.high_notional <= 0):
             input_parser.error("名义仓位必须是有限的有效数值")

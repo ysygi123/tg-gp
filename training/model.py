@@ -16,14 +16,27 @@ from sklearn.preprocessing import QuantileTransformer
 from threadpoolctl import threadpool_limits
 
 from .channel import CHANNEL_FEATURES
+from .grouped import fit_grouped, group_estimate
 from .strategy import DIRECTION_FEATURES, FEATURES, RATIO_FEATURES, SHANGHAI
 
 
+LEGACY_VARIANTS = ("klines", "positioning", "channel")
+VARIANTS = (*LEGACY_VARIANTS, "grouped")
 STRATEGY_TYPES = ("range", "trend", "unknown")
 TAKE_PROFIT_LEVELS = ("tp1", "tp2", "tp3")
 MIN_CALIBRATION_SAMPLES = 25
 MIN_FILTER_TRADES = 25
 MIN_FILTER_TRADES_PER_PERIOD = 10
+
+
+def requested_variants(choice):
+    if choice == "all":
+        return VARIANTS
+    if choice == "legacy":
+        return LEGACY_VARIANTS
+    if choice not in VARIANTS:
+        raise ValueError(f"未知评分模型 {choice}")
+    return (choice,)
 
 
 def matrix(rows, names):
@@ -69,19 +82,41 @@ def predict(bundle, values, kinds=None):
 
 
 def predict_rows(bundle, rows):
+    if bundle.get("estimator_family") == "grouped":
+        return np.array([group_estimate(bundle, row["detail"])[0] for row in rows])
     return predict(bundle, matrix(rows, bundle["features"]), [strategy_type(row) for row in rows])
+
+
+def save_scores(bundle, rows, variant, field):
+    if not rows:
+        return []
+    if variant == "grouped":
+        scores = []
+        for row in rows:
+            score, stats = group_estimate(bundle, row["detail"])
+            row["detail"]["grouped_stats"] = stats
+            scores.append(score)
+    else:
+        scores = predict_rows(bundle, rows)
+    for row, score in zip(rows, scores):
+        row["detail"].setdefault(field, {})[variant] = float(score)
+    return scores
 
 
 def score_references(bundle, rows, variant):
     required = set(bundle["features"])
+
+    def eligible(detail):
+        if variant == "grouped":
+            return all(k in detail for k in ("limit", "stop", "side"))
+        return required.issubset(detail.get("features") or {})
+
     reference = [
         row for row in rows
         if variant not in row["detail"].get("scores", {})
-        and required.issubset(row["detail"].get("features") or {})
+        and eligible(row["detail"])
     ]
-    if reference:
-        for row, probability in zip(reference, predict_rows(bundle, reference)):
-            row["detail"].setdefault("reference_scores", {})[variant] = float(probability)
+    save_scores(bundle, reference, variant, "reference_scores")
     return len(reference)
 
 
@@ -162,7 +197,7 @@ def fit_candidates(train, validation, names):
     return bundle, base
 
 
-def split_rows(rows):
+def split_rows(rows, *, grouped_only=False):
     dates = sorted({datetime.fromtimestamp(row["signal_ms"] / 1000, SHANGHAI).date()
                     for row in rows if row["signal_ms"]})
     if len(dates) < 5:
@@ -172,7 +207,7 @@ def split_rows(rows):
     splits = {"train": [], "validation": [], "test": []}
     counts = Counter()
     for row in rows:
-        if row["status"] != "settled" or not row["detail"]["features"]:
+        if row["status"] != "settled" or (not grouped_only and not row["detail"]["features"]):
             continue
         stamp = row["signal_ms"]
         known_at = row["detail"]["outcome_known_ms"]
@@ -209,7 +244,7 @@ def stop_rate(rows):
     return sum(outcomes) / len(outcomes)
 
 
-def select_high_score_cutoffs(rows, scores, max_coverage):
+def select_high_score_cutoffs(rows, scores, max_coverage, *, grouped=False):
     validation = {kind: {"tested_cutoffs": 0, "enough_samples_cutoffs": 0,
                          "profitable_cutoffs": 0, "qualified_cutoffs": 0} for kind in STRATEGY_TYPES}
     early, late = calibration_periods(rows)
@@ -226,7 +261,13 @@ def select_high_score_cutoffs(rows, scores, max_coverage):
                  for row, score, first, last in zip(rows, scores, early, late) if strategy_type(row) == kind]
         ranked = sorted((score for _, score, _, _ in group), reverse=True)
         cutoffs = set()
-        for count in (budget, budget // 2, budget // 4):
+        # A grouped score has at most 14 distinct levels per strategy. Check
+        # the ends of whole tied groups instead of splitting them at a rank.
+        sizes = (budget, budget // 2, budget // 4)
+        if grouped:
+            sizes = [i for i in range(1, min(budget, len(ranked)) + 1)
+                     if i == len(ranked) or ranked[i - 1] > ranked[i]]
+        for count in sizes:
             if min(count, len(group)) < MIN_FILTER_TRADES:
                 continue
             cutoff = ranked[min(count, len(group)) - 1]
@@ -314,6 +355,7 @@ def evaluate(rows, scores, cutoffs, threshold, high, low):
     return {
         **probability_metrics(rows, scores),
         "all_follow": strategy_stats(rows, [high] * len(rows)),
+        "above_60": strategy_stats(rows, [high if p > .6 else 0 for p in scores]),
         "score_sizing": strategy_stats(rows, [high if allowed and p >= threshold else low
                                               for p, allowed in zip(scores, approved)]),
         "high_scores_only": strategy_stats(rows, [high if allowed else 0 for allowed in approved]),
@@ -352,15 +394,46 @@ def channel_rule_stats(rows, notional):
     return result
 
 
+def fit_variant(variant, train, calibration, names, coverage):
+    if variant == "grouped":
+        # Calibration outcomes must not influence their own predictions.
+        initial = fit_grouped(train)
+        probs = predict_rows(initial, calibration)
+        cutoffs, validation = select_high_score_cutoffs(calibration, probs, coverage, grouped=True)
+        bundle = fit_grouped(train + calibration)
+        metrics = {"feature_set": "strategy_side_stop_bin", "group_count": len(bundle["groups"]),
+                   "group_fit_samples": len(train) + len(calibration),
+                   "group_validation": probability_metrics(calibration, probs)}
+        base = None
+    else:
+        bundle, base = fit_candidates(train, calibration, names)
+        cutoffs, validation = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration), coverage)
+        metrics = {"feature_set": bundle["feature_set"],
+                   "feature_validation_brier": bundle["feature_validation_brier"],
+                   "calibration_uses_model_score": bundle["use_model_score"],
+                   "estimator_validation_brier": bundle["estimator_validation_brier"]}
+    bundle["high_only_cutoffs"] = cutoffs
+    metrics.update(high_only_cutoffs=cutoffs, high_only_validation=validation,
+                   estimator_family=bundle["estimator_family"])
+    return bundle, base, metrics
+
+
 def train_models(rows, settings):
-    full, report = split_rows(rows)
+    default = "all" if settings.get("implementation_version", 0) >= 13 else "legacy"
+    selected = requested_variants(settings.get("variant", default))
+    # A repeated fit on a replay snapshot must not carry previous model scores.
+    for row in rows:
+        for field in ("scores", "reference_scores", "split", "grouped_stats"):
+            row["detail"].pop(field, None)
+    full, report = split_rows(rows, grouped_only=selected == ("grouped",))
     if not enough_for_fit(full):
         raise RuntimeError(f"训练或校准样本、盈亏类别不足，分段计数 {report['eligible_counts']}")
     if len(full["test"]) < 25:
         raise RuntimeError(f"独立测试至少需要 25 笔有效样本，分段计数 {report['eligible_counts']}")
-    matched = {name: [row for row in split if all(key in row["detail"]["features"] for key in RATIO_FEATURES)]
+    matched = {name: [row for row in split if all(key in (row["detail"].get("features") or {}) for key in RATIO_FEATURES)]
                for name, split in full.items()}
-    compare_ratios = settings["positioning"] and enough_for_fit(matched)
+    compare_ratios = (settings["positioning"] and ("positioning" in selected or "channel" in selected)
+                      and enough_for_fit(matched))
     train_data = matched if compare_ratios else full
     report["matched_counts"] = {name: len(split) for name, split in matched.items()}
     report["fit_and_calibrate_counts"] = {name: len(train_data[name]) for name in ("train", "validation")}
@@ -368,54 +441,56 @@ def train_models(rows, settings):
     report["variants"] = {}
     report["reference_score_counts"] = {}
     models = {}
-    variants = {"klines": FEATURES}
-    if compare_ratios:
+    variants = {}
+    if "klines" in selected:
+        variants["klines"] = FEATURES
+    if "positioning" in selected and compare_ratios:
         variants["positioning"] = (*FEATURES, *RATIO_FEATURES)
-    if settings.get("channel_features"):
+    if "channel" in selected and settings.get("channel_features"):
         report["channel_rules"] = channel_rule_stats(train_data["test"], settings["high_notional_u"])
         observed = tuple(name for name in CHANNEL_FEATURES
                          if any(row["detail"]["features"].get(name) is not None for row in train_data["train"]))
         if observed:
-            variants["channel"] = (*variants.get("positioning", FEATURES), *observed)
+            variants["channel"] = (*FEATURES, *(RATIO_FEATURES if compare_ratios else ()), *observed)
             report["channel_fields_without_training_samples"] = sorted(set(CHANNEL_FEATURES) - set(observed))
+    if "grouped" in selected:
+        variants["grouped"] = ()
+    if not variants:
+        raise RuntimeError(f"缺少 {selected[0]} 模型所需的训练或校准数据，无法生成该批次")
     for variant, names in variants.items():
         calibration = train_data["validation"]
-        bundle, base = fit_candidates(train_data["train"], calibration, names)
-        cutoffs, validation = select_high_score_cutoffs(calibration, predict_rows(bundle, calibration),
-                                                        settings["target_coverage"])
-        bundle["high_only_cutoffs"] = cutoffs
-        scored = full["test"] if variant == "klines" else train_data["test"]
-        scores = predict_rows(bundle, scored) if scored else []
-        for row, score in zip(scored, scores):
-            row["detail"].setdefault("scores", {})[variant] = float(score)
+        bundle, base, metrics = fit_variant(variant, train_data["train"], calibration, names,
+                                            settings["target_coverage"])
+        cutoffs = bundle["high_only_cutoffs"]
+        scored = full["test"] if variant in ("klines", "grouped") else train_data["test"]
+        scores = save_scores(bundle, scored, variant, "scores")
 
         report["reference_score_counts"][variant] = score_references(bundle, rows, variant)
 
         sizing = (settings["size_threshold"], settings["high_notional_u"], settings["low_notional_u"])
         test = evaluate(scored, scores, cutoffs, *sizing)
-        base_test = test
-        if bundle is not base:
-            base_cutoffs, _ = select_high_score_cutoffs(calibration, predict_rows(base, calibration),
-                                                       settings["target_coverage"])
-            base_scores = predict_rows(base, scored) if scored else []
-            base_test = evaluate(scored, base_scores, base_cutoffs, *sizing)
-        rates = bundle["training_win_rates"]
-        prior = [rates.get(strategy_type(row), rates["all"]) for row in scored]
-        metrics = {"high_only_cutoffs": cutoffs, "high_only_validation": validation,
-                   "feature_set": bundle["feature_set"],
-                   "feature_validation_brier": bundle["feature_validation_brier"],
-                   "base_features_test": base_test,
-                   "strategy_prior_test": probability_metrics(scored, prior),
-                   "calibration_uses_model_score": bundle["use_model_score"],
-                   "estimator_family": bundle["estimator_family"],
-                   "estimator_validation_brier": bundle["estimator_validation_brier"],
-                   "test": test}
+        metrics["test"] = test
+        if base is not None:
+            metrics["base_features_test"] = test
+            if bundle is not base:
+                base_cutoffs, _ = select_high_score_cutoffs(calibration, predict_rows(base, calibration),
+                                                           settings["target_coverage"])
+                base_scores = predict_rows(base, scored) if scored else []
+                metrics["base_features_test"] = evaluate(scored, base_scores, base_cutoffs, *sizing)
+            rates = bundle["training_win_rates"]
+            prior = [rates.get(strategy_type(row), rates["all"]) for row in scored]
+            metrics["strategy_prior_test"] = probability_metrics(scored, prior)
+        else:
+            for label, side in (("long", 1), ("short", -1)):
+                records = [r for r in scored if r["detail"]["side"] == side]
+                probabilities = [r["detail"]["scores"][variant] for r in records]
+                metrics.setdefault("by_direction", {})[label] = evaluate(records, probabilities, cutoffs, *sizing)
         if compare_ratios:
             common_scores = [row["detail"]["scores"][variant] for row in matched["test"]]
             metrics["matched_test"] = evaluate(matched["test"], common_scores, cutoffs, *sizing)
-        if settings.get("channel_features"):
-            metrics["by_strategy"] = by_strategy(train_data["test"],
-                [row["detail"]["scores"][variant] for row in train_data["test"]], cutoffs, settings["high_notional_u"])
+        comparison = train_data["test"]
+        metrics["by_strategy"] = by_strategy(comparison, [row["detail"]["scores"][variant] for row in comparison],
+                                             cutoffs, settings["high_notional_u"])
         report["variants"][variant] = metrics
 
         buffer = io.BytesIO()
