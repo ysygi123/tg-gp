@@ -82,6 +82,33 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(result["run_id"], new_id)
         self.assertEqual(result["created_at"], 1793534400)
 
+    def test_replay_replaces_market_unavailable_rows_in_report_totals(self):
+        client = Mock()
+        base_id = "11111111-1111-4111-8111-111111111111"
+        client.json.return_value = {"settings": {}, "report": {
+            "signal_count": 5, "replay_status_counts": {"settled": 3, "market_unavailable": 2},
+            "reference_score_counts": {"klines": 3, "grouped": 2}}}
+        client.put.return_value = b'{"id":"new"}'
+        candidate = {"id": 1, "gp_name": "BTCUSDT", "date": "2026-11-01", "backtest": {
+            "status": "market_unavailable", "reference_scores": {"klines": 0.6, "grouped": 0.5}}}
+        new_row = {"signal_id": 1, "signal_ms": 0, "symbol": "BTCUSDT", "status": "settled",
+                   "net_return": 0.02, "detail": {"features": {"long": 1}}}
+
+        with patch("training.__main__.read_signal_page", side_effect=[
+                {"backtest_run_id": base_id, "unbacktested": True, "items": [candidate]}, {"items": [candidate]}]), \
+                patch("training.__main__.group_signals", return_value=({"BTCUSDT": [self.signal]}, [])), \
+                patch("training.__main__.load_replay_models", return_value={"klines": {"features": ["long"]}}), \
+                patch("training.__main__.analyze_symbols", return_value=([new_row], [])), \
+                patch("training.model.predict_rows", return_value=[0.72]), redirect_stderr(io.StringIO()):
+            result = replay_unbacktested(client, parser().parse_args(["replay", "--variant", "klines"]))
+
+        report = json.loads(client.put.call_args.args[1])["report"]
+        self.assertEqual(result["retried_signal_count"], 1)
+        self.assertEqual(report["replay"]["retried_signal_count"], 1)
+        self.assertEqual(report["signal_count"], 5)
+        self.assertEqual(report["replay_status_counts"], {"settled": 4, "market_unavailable": 1})
+        self.assertEqual(report["reference_score_counts"], {"klines": 3, "grouped": 1})
+
     def test_uses_only_completed_input_bars_and_lagged_ratios(self):
         bars = MarketFixture({0: "closed", 5 * MINUTE: "in progress"})
         self.assertEqual(closed_candles(bars, "5m", 5 * MINUTE, 1, 6 * MINUTE), ["closed"])

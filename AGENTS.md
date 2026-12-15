@@ -21,7 +21,7 @@
 | `page_size` | 可选正整数。只传 `page_size` 时返回第一页，只传 `page` 时默认每页 40 条 |
 | `sort_by`、`sort_order` | 对响应中的 `symbol_stats` 排序，取值和规则见「标的统计」。策略行仍按时间排序 |
 | `backtest_run_id` | 可选回测 UUID。通过 `gp_data.id` 关联所选批次的逐单回测摘要 |
-| `unbacktested` | `unbacktested=1` 只返回所选批次中没有逐单明细的策略。省略批次 ID 时使用最新批次，可与标的和日期参数组合 |
+| `unbacktested` | `unbacktested=1` 只返回所选批次中没有逐单明细或标记为「行情待补」的策略。省略批次 ID 时使用最新批次，可与标的和日期参数组合 |
 
 日期格式为 `YYYY-MM-DD`。单日、日期范围和全部日期三种模式互斥。无效参数返回 `400`，数据库错误返回 `500`。错误体为 `{"error":"…"}`。
 
@@ -34,7 +34,7 @@
 - 顶层 `symbol_stats` 在使用 `symbol` 搜索且有匹配时返回，按标的汇总当前查询范围内所有页。每项包含 `gp_name` 和下文的计数字段。
 - `symbol_exact=1` 时返回 `direction_stats`。`long`、`short` 分别统计 Telegram 原文首行明确标有「做多」「做空」的记录，范围覆盖全部匹配页。`unknown_count` 是方向未识别的未取消策略数。点击统计表里的标的名称会打开全部日期的精确查询，并沿用列表的分页和单条详情。
 - 传入格式有效的 `backtest_run_id` 后，响应回显批次 ID，匹配的策略附加 `items[].backtest`。`backtest_stop_loss` 统计查询范围内该批次已结算的原始止损，缺少批次匹配时为 `0`。逐单字段见 [回测展示接口](docs/project-guide.md#回测展示接口)。
-- 使用 `unbacktested=1` 时返回 `unbacktested: true`，分页、计数与标的查询统计按筛选后的策略计算。批次已有明细的策略视为已回测，包括待结算和模拟未成交的记录。没有任何批次时返回范围内的全部策略。此筛选下显式指定不存在的批次返回 `404`。
+- 使用 `unbacktested=1` 时返回 `unbacktested: true`，分页、计数与标的查询统计按筛选后的策略计算。「行情待补」返回原有的 `items[].backtest`，状态为 `market_unavailable`。待结算和模拟未成交等其他有明细的记录会跳过。没有任何批次时返回范围内的全部策略。此筛选下显式指定不存在的批次返回 `404`。
 
 ```sh
 curl --fail-with-body 'http://127.0.0.1:8080/api/gp-data?date=2026-12-07'
@@ -110,7 +110,7 @@ curl --fail-with-body 'http://127.0.0.1:8080/api/import' \
 
 新批次在 `all_follow`、`score_sizing` 和 `high_scores_only` 等交易统计下返回 `take_profit_levels`，键为 `tp1`、`tp2` 和 `tp3`。每档的 `count` 是该组合选中、已模拟成交并结算且配置了该档的策略数，`hits` 是其中回放出场事件触达该档的策略数。`rate` 为 `hits / count`，使用 `0` 到 `1` 的小数表示。`count` 为零时 `rate` 返回 `null`。旧批次缺少整个字段时省略 `take_profit_levels`。完整报告也包含同一统计。
 
-第 13 版的 `train`、`replay` 可用 `--variant` 选择全部可用模型、原三版或单一模型。分组版 `grouped` 按策略类型、多空及原始止损距离估分。逐单依据见 `backtest.grouped_stats`。各模型的 `test.above_60` 和 `matched_test.above_60` 统计该模型分数严格超过 60% 的已结算交易。补回放仅对新增策略按所选模型打参考分，保留来源的所有模型和原有明细。
+第 13 版的 `train`、`replay` 可用 `--variant` 选择全部可用模型、原三版或单一模型。分组版 `grouped` 按策略类型、多空及原始止损距离估分。逐单依据见 `backtest.grouped_stats`。各模型的 `test.above_60` 和 `matched_test.above_60` 统计该模型分数严格超过 60% 的已结算交易。补回放按所选模型为本次处理的策略打参考分，新批次继承来源的所有模型及未重跑的明细。
 
 新批次的模型摘要提供 `high_only_validation`，按策略类型记录候选门槛通过各项校准条件的数量。`tested_cutoffs` 是参与检查的门槛数，`enough_samples_cutoffs` 是两段样本都足够的门槛数，`profitable_cutoffs` 是其中两段都净盈利的门槛数，`qualified_cutoffs` 是再通过原始止损率检查的门槛数。最终采用的门槛见 `high_only_cutoffs`。旧批次缺少该统计时省略它。
 
@@ -134,7 +134,7 @@ curl --fail-with-body 'http://127.0.0.1:8080/api/backtests'
 - 行情缓存键由 `series`、`symbol`、`start` 组成。`series` 支持 `kline-1m`、`kline-5m`、`kline-1h`、`ratios-5m`。`symbol` 使用合约标的，最多 64 个字符，支持字母、数字和下划线，首字符为字母或数字。`start` 是非负的 Unix 毫秒块起点。
 - 写入回测批次及补写止损要求 `{run}` 使用小写 UUID 格式。保存批次的 JSON 请求体包含 `settings`、`report`、`models` 和 `signals`，上限 32 MiB。`models` 的键为 `klines`、`positioning`、`channel` 或 `grouped`，值为 Base64 编码的模型文件，每个文件解码后上限 8 MiB。`signals` 每项包含 `signal_id`、`signal_ms`、`symbol`、`status`、`net_return` 和 `detail`。其中 `signal_id` 对应该策略的 `gp_data.id`，在同一批次内唯一，`signal_ms` 以 Unix 毫秒表示，`net_return` 可为 `null`。
 - 同一批次 ID 重传字节完全相同的请求体返回 `200`，`stop_loss_updated` 为 `0`。同一 ID 提交不同内容返回 `409`。回写仅为已结算的原始止损策略设置 `is_fail=1`，要求标的和入场、止损、止盈点位与回放记录匹配。保本退出另有状态，重复补写只返回新增的止损标记数。 [回放与止损口径](docs/strategy-training.md#回放和训练口径)
-- 补回放提交 `base_run_id` 和新增的 `signals`，模型与原有明细由服务端在同一事务中复制到新批次。增量和来源包含同一条策略时返回 `409`。默认以最新批次补回放时，提交 `require_latest: true`，若写入前出现更新批次则返回 `409`。补回放版本保留原训练测试指标，新增参考分数量与回放日期见 `report.replay` 和 `settings.replay`。
+- 补回放提交 `base_run_id` 和本次回放的 `signals`。服务端在同一事务中创建新批次、复制模型及未重跑明细。来源明细为 `market_unavailable` 时可在新批次替换，其他已存在的策略返回 `409`。默认以最新批次补回放时，提交 `require_latest: true`，若写入前出现更新批次则返回 `409`。补回放版本保留原训练测试指标，重跑笔数和本次参考分数量见 `report.replay`，回放日期见 `settings.replay`。
 - 训练接口的格式、路径参数或单个模型校验失败返回 `400`，请求体超过接口上限返回 `413`，数据库操作失败返回 `500`。
 
 ## 币安合约行情

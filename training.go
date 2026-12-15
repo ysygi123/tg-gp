@@ -17,6 +17,8 @@ import (
 
 var trainingRunID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+const backtestMarketUnavailable = "market_unavailable"
+
 const backtestStopHitSQL = `COALESCE(
 	JSON_UNQUOTE(JSON_EXTRACT(b.detail, '$.stop_hit')) = 'true',
 	JSON_SEARCH(b.detail, 'one', 'stop', NULL, '$.exits[*].event') IS NOT NULL
@@ -225,10 +227,14 @@ func (app *application) saveTrainingRun(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if run.BaseRunID != "" {
+		// Keep untouched rows and let the unique key reject replacements of other statuses.
 		_, err = tx.ExecContext(ctx, `INSERT INTO ml_backtest_signals
 			(run_id, signal_id, signal_ms, symbol, status, net_return, detail)
-			SELECT ?, signal_id, signal_ms, symbol, status, net_return, detail
-			FROM ml_backtest_signals WHERE run_id = ?`, id, run.BaseRunID)
+			SELECT ?, prior.signal_id, prior.signal_ms, prior.symbol, prior.status, prior.net_return, prior.detail
+			FROM ml_backtest_signals prior
+			LEFT JOIN ml_backtest_signals replayed ON replayed.run_id = ? AND replayed.signal_id = prior.signal_id
+			WHERE prior.run_id = ? AND (prior.status <> ? OR replayed.signal_id IS NULL)`,
+			id, id, run.BaseRunID, backtestMarketUnavailable)
 		if err != nil {
 			var duplicate *mysql.MySQLError
 			if errors.As(err, &duplicate) && duplicate.Number == 1062 {

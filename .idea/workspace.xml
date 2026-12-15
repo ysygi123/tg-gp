@@ -5,24 +5,15 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="40be838a-4a8c-4b74-8dd7-b58142f05fc0" name="更改" comment="1">
-      <change afterPath="$PROJECT_DIR$/docs/score-review-2026-12-14.md" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/docs/score_review.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training/grouped.py" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/training_test.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/backtest_view.go" beforeDir="false" afterPath="$PROJECT_DIR$/backtest_view.go" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/project-guide.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/project-guide.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/docs/strategy-training.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/strategy-training.md" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/list.go" beforeDir="false" afterPath="$PROJECT_DIR$/list.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training.go" beforeDir="false" afterPath="$PROJECT_DIR$/training.go" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/training/__main__.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/__main__.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/model.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/model.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/training/test_evaluation.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_evaluation.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/training/test_strategy.py" beforeDir="false" afterPath="$PROJECT_DIR$/training/test_strategy.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/web/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/web/app.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/web/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/web/styles.css" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/win_rate_stats_test.go" beforeDir="false" afterPath="$PROJECT_DIR$/win_rate_stats_test.go" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/web/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/web/index.html" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

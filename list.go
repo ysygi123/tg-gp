@@ -208,7 +208,7 @@ func (app *application) listSignals(w http.ResponseWriter, r *http.Request) {
 	}
 	unbacktested := query.Get("unbacktested")
 	if unbacktested != "" && unbacktested != "1" {
-		writeError(w, http.StatusBadRequest, "仅查询未回测策略请使用 unbacktested=1")
+		writeError(w, http.StatusBadRequest, "仅查询待回放策略请使用 unbacktested=1")
 		return
 	}
 	summary := query.Get("summary")
@@ -320,8 +320,9 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 		if result.BacktestRun != "" {
 			where += ` AND NOT EXISTS (
 				SELECT 1 FROM ml_backtest_signals covered WHERE covered.run_id = ? AND covered.signal_id = g.id
+					AND covered.status <> ?
 			)`
-			filterArgs = append(filterArgs, result.BacktestRun)
+			filterArgs = append(filterArgs, result.BacktestRun, backtestMarketUnavailable)
 			count := 0
 			result.BacktestStopLoss = &count
 		}
@@ -337,8 +338,8 @@ func (app *application) querySignals(r *http.Request, result signalPage, statsOr
 		return result, err
 	}
 
-	includeBacktest := result.BacktestRun != "" && !result.Unbacktested
-	if includeBacktest {
+	includeBacktest := result.BacktestRun != ""
+	if includeBacktest && !result.Unbacktested {
 		var count int
 		err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM ml_backtest_signals b

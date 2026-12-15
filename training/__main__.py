@@ -211,12 +211,15 @@ def replay_unbacktested(client, args):
     if not page.get("unbacktested"):
         raise RuntimeError("策略接口尚未支持未回测筛选，请重启新版 Go 服务")
 
-    missing = page["items"]
-    output = {"backtest_run_id": page.get("backtest_run_id"), "signal_count": len(missing),
+    candidates = page["items"]
+    retried = [result for row in candidates if (result := row.get("backtest"))
+               and result["status"] == "market_unavailable"]
+    output = {"backtest_run_id": page.get("backtest_run_id"), "signal_count": len(candidates),
+              "retried_signal_count": len(retried),
               "replay_status_counts": {}, "market_request_failures": [], "signals": []}
     if args.dry_run:
         output["dry_run"] = True
-    if not missing:
+    if not candidates:
         return output
     base_id = output["backtest_run_id"]
     if not base_id:
@@ -225,17 +228,17 @@ def replay_unbacktested(client, args):
     models = load_replay_models(client, base_id, args.variant)
     model_features = {name for bundle in models.values() for name in bundle["features"]}
 
-    symbols = {row["gp_name"].strip().upper().removesuffix(".P") for row in missing}
-    target_ids = {row["id"] for row in missing}
-    first = date.fromisoformat(min(row["date"] for row in missing))
-    last = date.fromisoformat(max(row["date"] for row in missing))
+    symbols = {row["gp_name"].strip().upper().removesuffix(".P") for row in candidates}
+    target_ids = {row["id"] for row in candidates}
+    first = date.fromisoformat(min(row["date"] for row in candidates))
+    last = date.fromisoformat(max(row["date"] for row in candidates))
     source = read_signal_page(client, {"start_date": first - timedelta(days=1),
                                        "end_date": last + timedelta(days=1), **symbol_filter})["items"]
     source = [row for row in source if row["gp_name"].strip().upper().removesuffix(".P") in symbols]
     include_compact = any(bundle.get("include_compact", False) for bundle in models.values())
     grouped, rows = group_signals(source, target_ids, include_compact=include_compact)
     grouped = {symbol: group for symbol, group in grouped.items() if any(s.id in target_ids for s in group)}
-    print(f"开始回放 {len(target_ids)} 笔未回测策略", file=sys.stderr, flush=True)
+    print(f"开始回放 {len(target_ids)} 笔待回放策略，其中 {len(retried)} 笔行情待补", file=sys.stderr, flush=True)
     rule_values = asdict(ReplayRules())
     settings = base["settings"]
     rule_values.update({key: settings[key] for key in rule_values if key in settings})
@@ -248,19 +251,24 @@ def replay_unbacktested(client, args):
                                          grouped_only=set(models) == {"grouped"})
     rows.extend(replayed)
     if {row["signal_id"] for row in rows} != target_ids:
-        raise RuntimeError("部分未回测策略在读取上下文时已变更，请重新查询")
+        raise RuntimeError("部分待回放策略在读取上下文时已变更，请重新查询")
     rows.sort(key=lambda row: (row["signal_ms"], row["signal_id"]), reverse=True)
     output.update({"rules": rule_values, "replay_status_counts": dict(Counter(row["status"] for row in rows)),
                    "market_request_failures": sorted(failures, key=lambda x: (x["symbol"], x["series"], x["start_ms"])),
                    "signals": rows})
     score_counts = {variant: score_references(bundle, rows, variant) for variant, bundle in models.items()}
     report = base["report"]
-    report["signal_count"] = report.get("signal_count", 0) + len(rows)
-    report["replay_status_counts"] = dict(Counter(report.get("replay_status_counts") or {})
-                                          + Counter(output["replay_status_counts"]))
-    report["reference_score_counts"] = dict(Counter(report.get("reference_score_counts") or {})
-                                            + Counter(score_counts))
-    report["replay"] = {key: output[key] for key in ("signal_count", "replay_status_counts", "market_request_failures")}
+    report["signal_count"] = report.get("signal_count", 0) + len(rows) - len(retried)
+    status_counts = Counter(report.get("replay_status_counts") or {})
+    status_counts.update(output["replay_status_counts"])
+    status_counts.subtract(result["status"] for result in retried)
+    report["replay_status_counts"] = dict(+status_counts)
+    reference_counts = Counter(report.get("reference_score_counts") or {})
+    reference_counts.update(score_counts)
+    reference_counts.subtract(variant for result in retried for variant in (result.get("reference_scores") or {}))
+    report["reference_score_counts"] = dict(+reference_counts)
+    report["replay"] = {key: output[key] for key in (
+        "signal_count", "retried_signal_count", "replay_status_counts", "market_request_failures")}
     report["replay"]["reference_score_counts"] = score_counts
     settings = {**settings, "replay": {"base_run_id": base_id, "variants": list(models), "start_date": first.isoformat(),
                                        "end_date": last.isoformat(), "as_of_ms": as_of_ms, **rule_values}}
@@ -366,7 +374,7 @@ def parser():
     run.add_argument("--high-notional", type=float, default=25)
     run.add_argument("--low-notional", type=float, default=12)
     run.add_argument("--no-positioning", dest="positioning", action="store_false")
-    pending = modes.add_parser("replay", help="回放未纳入的策略，用已有模型评分并保存新批次")
+    pending = modes.add_parser("replay", help="回放未纳入及行情待补的策略，用已有模型评分并保存新批次")
     pending.add_argument("--run-id", type=uuid.UUID, help="对照批次，省略时使用最新批次")
     pending.add_argument("--symbol", type=market_symbol, help="按完整合约标的筛选，例如 BTCUSDT")
     pending.add_argument("--start", type=date.fromisoformat)

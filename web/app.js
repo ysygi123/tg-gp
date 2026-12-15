@@ -397,7 +397,7 @@ function renderPage(data) {
   const showReplayStops = !data.unbacktested && data.backtest_stop_loss != null;
   byId("metric-stop-label").textContent = showReplayStops ? "本批次回测止损" : "已记录止损";
   byId("metric-stop").textContent = number.format(showReplayStops ? data.backtest_stop_loss : data.stop_loss);
-  const scope = formatScope(data) + (data.unbacktested ? " · 仅未回测" : "");
+  const scope = formatScope(data) + (data.unbacktested ? " · 待回放" : "");
   byId("active-period").textContent = scope;
   byId("signal-summary-period").textContent = scope;
   renderSignalSummary(data.summary);
@@ -450,7 +450,7 @@ function renderSignalResults(data, prefix = "") {
   for (const item of data.items) rows.append(renderRow(item, showBacktest, showSymbolHistoryLink));
   byId(prefix + "rows").replaceChildren(rows);
   byId(prefix + "signals-table").hidden = data.total === 0;
-  const emptyMessage = data.unbacktested ? "当前查询范围内没有未回测的策略。" : "当前查询暂无策略记录。";
+  const emptyMessage = data.unbacktested ? "当前查询范围内没有待回放的策略。" : "当前查询暂无策略记录。";
   setTableStatus(byId(prefix + "table-status"), data.total ? "" : emptyMessage);
   byId(prefix + "pagination").hidden = data.total === 0;
   if (!data.total) return;
