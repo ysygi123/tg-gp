@@ -149,6 +149,7 @@ tbody tr:hover { background: #fbfaff; }
 .detail-link { padding: 5px 2px; border: 0; color: var(--accent); background: transparent; font-size: 12px; font-weight: 680; }
 .detail-link:hover { text-decoration: underline; }
 .symbol-history-link { padding-inline: 0; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.symbol .symbol-history-link { display: block; font-size: 12px; }
 .pagination { display: flex; align-items: center; justify-content: space-between; padding: 13px 17px; gap: 10px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
 .pagination > div { display: flex; align-items: center; gap: 8px; }
 .pagination .button { padding: 5px 10px; min-height: 30px; font-size: 12px; }

@@ -444,9 +444,10 @@ function renderSignalSummary(summary) {
 
 function renderSignalResults(data, prefix = "") {
   const showBacktest = Boolean(data.backtest_run_id) && !data.unbacktested;
+  const showSymbolHistoryLink = prefix === "";
   byId(prefix + "backtest-score-header").hidden = !showBacktest;
   const rows = document.createDocumentFragment();
-  for (const item of data.items) rows.append(renderRow(item, showBacktest));
+  for (const item of data.items) rows.append(renderRow(item, showBacktest, showSymbolHistoryLink));
   byId(prefix + "rows").replaceChildren(rows);
   byId(prefix + "signals-table").hidden = data.total === 0;
   const emptyMessage = data.unbacktested ? "当前查询范围内没有未回测的策略。" : "当前查询暂无策略记录。";
@@ -502,13 +503,15 @@ function renderSymbolStats(container, stats, sort) {
       header.removeAttribute("aria-sort");
     }
   }
-  renderRateRows(container, stats, (item) => {
-    const button = node("button", item.gp_name, "detail-link symbol-history-link");
-    button.type = "button";
-    button.setAttribute("aria-label", "查看 " + item.gp_name + " 历史策略");
-    button.addEventListener("click", () => showSymbolHistory(item.gp_name));
-    return button;
-  });
+  renderRateRows(container, stats, (item) => symbolHistoryButton(item.gp_name));
+}
+
+function symbolHistoryButton(symbol, label = symbol) {
+  const button = node("button", label, "detail-link symbol-history-link");
+  button.type = "button";
+  button.setAttribute("aria-label", "查看 " + symbol + " 历史策略");
+  button.addEventListener("click", () => showSymbolHistory(symbol));
+  return button;
 }
 
 function renderRateRows(container, stats, label) {
@@ -636,7 +639,7 @@ function formatPassCount(count) {
   return count ? count.passed + "/" + count.total : "—";
 }
 
-function renderRow(item, showBacktest) {
+function renderRow(item, showBacktest, showSymbolHistoryLink) {
   const row = node("tr");
   row.setAttribute("role", "row");
   const time = (item.datetime || "").split(/[T ]/)[1];
@@ -650,6 +653,7 @@ function renderRow(item, showBacktest) {
   const [firstLine] = messageText(item.messages).split("\n", 1);
   if (firstLine.includes("做多")) symbol.append(node("div", "做多", "direction long"));
   if (firstLine.includes("做空")) symbol.append(node("div", "做空", "direction short"));
+  if (showSymbolHistoryLink && item.gp_name) symbol.append(symbolHistoryButton(item.gp_name, "历史策略"));
   row.append(timestamp, symbol, labeledCell("入场", price(item.rc)), labeledCell("止损", price(item.zs)));
 
   for (let index = 1; index <= 3; index++) {
